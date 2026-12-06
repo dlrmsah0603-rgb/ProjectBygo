@@ -1220,6 +1220,264 @@ class _CalendarScreenState extends State<CalendarScreen> {
     );
   }
 
+  Widget _buildCalendarDayCell(
+    BuildContext context,
+    DateTime day,
+    DateTime focusedDay,
+    ColorScheme scheme,
+  ) {
+    final isToday = isSameDay(day, DateTime.now());
+    final isSelected = isSameDay(day, _selectedDay);
+    final isOutside = day.month != focusedDay.month;
+    final isWeekend =
+        day.weekday == DateTime.saturday || day.weekday == DateTime.sunday;
+    final events = <Object>[
+      ..._getSchedulesForDay(day),
+      ..._getTodosForDay(day),
+    ];
+
+    return AnimatedContainer(
+      key: ValueKey('calendar_cell_${day.year}_${day.month}_${day.day}'),
+      width: double.infinity,
+      height: double.infinity,
+      duration: const Duration(milliseconds: 180),
+      margin: const EdgeInsets.all(1.0),
+      padding: const EdgeInsets.fromLTRB(1.5, 1.0, 1.5, 1.0),
+      decoration: BoxDecoration(
+        shape: BoxShape.rectangle,
+        borderRadius: BorderRadius.circular(6.0),
+        color: isSelected
+            ? scheme.primaryContainer.withValues(alpha: 0.55)
+            : (isToday
+                ? scheme.primary.withValues(alpha: 0.05)
+                : Colors.transparent),
+        border: isToday
+            ? Border.all(color: scheme.primary, width: 1.8)
+            : Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.22),
+                width: 0.5,
+              ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, cellConstraints) {
+          final dateText = Text(
+            '${day.day}',
+            key: ValueKey(
+                'calendar_day_text_${day.year}_${day.month}_${day.day}'),
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            textScaler: MediaQuery.textScalerOf(context).clamp(
+              maxScaleFactor: 1.15,
+            ),
+            style: TextStyle(
+              fontSize: 11.0,
+              height: 1.15,
+              fontWeight: (isToday || isSelected)
+                  ? FontWeight.w800
+                  : FontWeight.w500,
+              color: isOutside
+                  ? scheme.onSurface.withValues(alpha: 0.35)
+                  : isToday
+                      ? scheme.primary
+                      : isSelected
+                          ? scheme.onPrimaryContainer
+                          : isWeekend
+                              ? scheme.onSurface.withValues(alpha: 0.72)
+                              : scheme.onSurface,
+            ),
+          );
+
+          // Extreme shrink-drag guard: avoid RenderFlex overflow when row height is temporarily tiny
+          if (cellConstraints.maxHeight < 16.0) {
+            return Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: dateText,
+              ),
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 1.0),
+                child: dateText,
+              ),
+              Expanded(
+                child: events.isEmpty
+                    ? const SizedBox.shrink()
+                    : LayoutBuilder(
+                        builder: (context, constraints) => _buildCellEvents(
+                          events: events,
+                          availableHeight: constraints.maxHeight,
+                          scheme: scheme,
+                          isOutside: isOutside,
+                        ),
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCellEvents({
+    required List<Object> events,
+    required double availableHeight,
+    required ColorScheme scheme,
+    required bool isOutside,
+  }) {
+    const double badgeHeight = 12.0;
+    const double badgeGap = 1.0;
+    const double moreLineHeight = 9.0;
+
+    if (availableHeight < badgeHeight) {
+      if (availableHeight < 5.0) {
+        return const SizedBox.shrink();
+      }
+      return Center(
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: events.take(4).map((ev) {
+            Color dotColor = scheme.primary;
+            if (ev is Schedule) {
+              dotColor = _findSituationForSchedule(ev)?.color ?? scheme.primary;
+            } else if (ev is TodoItem) {
+              dotColor = Colors.teal;
+            }
+            return Container(
+              margin: const EdgeInsets.symmetric(horizontal: 1.0),
+              width: 4.0,
+              height: 4.0,
+              decoration: BoxDecoration(
+                color: isOutside ? dotColor.withValues(alpha: 0.5) : dotColor,
+                shape: BoxShape.circle,
+              ),
+            );
+          }).toList(),
+        ),
+      );
+    }
+
+    final maxBadges =
+        ((availableHeight + badgeGap) / (badgeHeight + badgeGap)).floor();
+    final displayCount =
+        events.length < maxBadges ? events.length : maxBadges;
+    final extraCount = events.length - displayCount;
+    final usedHeight =
+        displayCount * badgeHeight + (displayCount - 1) * badgeGap;
+    final leftoverHeight = availableHeight - usedHeight;
+    final showSeparateMoreLine =
+        extraCount > 0 && leftoverHeight >= moreLineHeight + badgeGap;
+
+    return ClipRect(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (int i = 0; i < displayCount; i++) ...[
+            if (i > 0) const SizedBox(height: badgeGap),
+            Builder(
+              builder: (context) {
+                final ev = events[i];
+                Color badgeColor = scheme.primary;
+                String title = '';
+                bool isCompleted = false;
+
+                if (ev is Schedule) {
+                  final sit = _findSituationForSchedule(ev);
+                  badgeColor = sit?.color ?? scheme.primary;
+                  title = ev.title;
+                } else if (ev is TodoItem) {
+                  badgeColor = Colors.teal;
+                  title = ev.title;
+                  isCompleted = ev.isCompleted;
+                }
+
+                final showInlineExtra = extraCount > 0 &&
+                    !showSeparateMoreLine &&
+                    i == displayCount - 1;
+                final titleStyle = TextStyle(
+                  fontSize: 8.5,
+                  height: 1.1,
+                  fontWeight: FontWeight.w600,
+                  color:
+                      isOutside ? badgeColor.withValues(alpha: 0.6) : badgeColor,
+                  decoration:
+                      isCompleted ? TextDecoration.lineThrough : null,
+                );
+
+                return Container(
+                  height: badgeHeight,
+                  padding: const EdgeInsets.symmetric(horizontal: 2.0),
+                  alignment: Alignment.centerLeft,
+                  decoration: BoxDecoration(
+                    color: badgeColor.withValues(alpha: isOutside ? 0.10 : 0.18),
+                    borderRadius: BorderRadius.circular(2.5),
+                  ),
+                  child: showInlineExtra
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textScaler: TextScaler.noScaling,
+                                style: titleStyle,
+                              ),
+                            ),
+                            const SizedBox(width: 2.0),
+                            Text(
+                              '+$extraCount',
+                              maxLines: 1,
+                              textScaler: TextScaler.noScaling,
+                              style: titleStyle.copyWith(
+                                fontSize: 7.5,
+                                fontWeight: FontWeight.w800,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textScaler: TextScaler.noScaling,
+                          style: titleStyle,
+                        ),
+                );
+              },
+            ),
+          ],
+          if (showSeparateMoreLine) ...[
+            const SizedBox(height: badgeGap),
+            SizedBox(
+              height: moreLineHeight,
+              child: Center(
+                child: Text(
+                  '+$extraCount',
+                  maxLines: 1,
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    fontSize: 8.0,
+                    height: 1.0,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   double _targetHeightForStage(_CalendarHeightStage stage, double maxHeight) {
     switch (stage) {
       case _CalendarHeightStage.twoWeeks:
@@ -1253,12 +1511,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
               final maxH = constraints.maxHeight;
               final calendarHeight = _dragHeightOverride ??
                   _targetHeightForStage(_heightStage, maxH);
-              final rowHeight =
-                  ((calendarHeight - 72) /
-                          (_heightStage == _CalendarHeightStage.twoWeeks
-                              ? 2.2
-                              : 6.0))
-                      .clamp(38.0, 74.0);
 
               return Column(
                 children: [
@@ -1453,196 +1705,66 @@ class _CalendarScreenState extends State<CalendarScreen> {
                           : const Duration(milliseconds: 220),
                       curve: Curves.easeOutCubic,
                       height: calendarHeight,
-                      child: SingleChildScrollView(
-                        physics: const NeverScrollableScrollPhysics(),
-                        child: TableCalendar<Object>(
-                          firstDay: DateTime.utc(2020, 1, 1),
-                          lastDay: DateTime.utc(2035, 12, 31),
-                          focusedDay: _focusedDay,
-                          calendarFormat:
-                              _heightStage == _CalendarHeightStage.twoWeeks
-                                  ? CalendarFormat.twoWeeks
-                                  : CalendarFormat.month,
-                          selectedDayPredicate: (day) =>
-                              isSameDay(_selectedDay, day),
-                          rowHeight: rowHeight,
-                          headerStyle: const HeaderStyle(
-                            titleCentered: true,
-                            formatButtonVisible: false,
+                      child: TableCalendar<Object>(
+                        firstDay: DateTime.utc(2020, 1, 1),
+                        lastDay: DateTime.utc(2035, 12, 31),
+                        focusedDay: _focusedDay,
+                        calendarFormat:
+                            _heightStage == _CalendarHeightStage.twoWeeks
+                                ? CalendarFormat.twoWeeks
+                                : CalendarFormat.month,
+                        selectedDayPredicate: (day) =>
+                            isSameDay(_selectedDay, day),
+                        shouldFillViewport: true,
+                        formatAnimationDuration:
+                            const Duration(milliseconds: 1),
+                        daysOfWeekHeight: 26.0,
+                        daysOfWeekStyle: DaysOfWeekStyle(
+                          weekdayStyle: TextStyle(
+                            fontSize: 12.0,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
                           ),
-                          calendarStyle: const CalendarStyle(
-                            markersMaxCount: 2,
-                            cellMargin: EdgeInsets.all(2.0),
+                          weekendStyle: TextStyle(
+                            fontSize: 12.0,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                            color:
+                                scheme.onSurfaceVariant.withValues(alpha: 0.78),
                           ),
-                          eventLoader: (day) => <Object>[
-                            ..._getSchedulesForDay(day),
-                            ..._getTodosForDay(day),
-                          ],
-                          onDaySelected: (selectedDay, focusedDay) {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _selectedDay = selectedDay;
-                              _focusedDay = focusedDay;
-                            });
-                          },
-                          onDayLongPressed: (selectedDay, focusedDay) {
-                            HapticFeedback.heavyImpact();
-                            setState(() {
-                              _selectedDay = selectedDay;
-                              _focusedDay = focusedDay;
-                            });
-                            _showScheduleDialog(targetDate: selectedDay);
-                          },
-                          onPageChanged: (focusedDay) {
+                        ),
+                        headerStyle: const HeaderStyle(
+                          titleCentered: true,
+                          formatButtonVisible: false,
+                          headerPadding: EdgeInsets.symmetric(vertical: 4.0),
+                        ),
+                        calendarStyle: const CalendarStyle(
+                          canMarkersOverflow: false,
+                        ),
+                        onDaySelected: (selectedDay, focusedDay) {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _selectedDay = selectedDay;
                             _focusedDay = focusedDay;
+                          });
+                        },
+                        onDayLongPressed: (selectedDay, focusedDay) {
+                          HapticFeedback.heavyImpact();
+                          setState(() {
+                            _selectedDay = selectedDay;
+                            _focusedDay = focusedDay;
+                          });
+                          _showScheduleDialog(targetDate: selectedDay);
+                        },
+                        onPageChanged: (focusedDay) {
+                          _focusedDay = focusedDay;
+                        },
+                        calendarBuilders: CalendarBuilders<Object>(
+                          prioritizedBuilder: (context, day, focusedDay) {
+                            return _buildCalendarDayCell(
+                                context, day, focusedDay, scheme);
                           },
-                          calendarBuilders: CalendarBuilders(
-                            markerBuilder: (context, date, events) {
-                              if (events.isEmpty) {
-                                return const SizedBox.shrink();
-                              }
-
-                              // 셀 높이(rowHeight)에 비례한 상단 오프셋 계산 (날짜 텍스트 공간 확보)
-                              final topOffset =
-                                  (rowHeight * 0.40).clamp(18.0, 27.0);
-                              final availableHeight =
-                                  (rowHeight - topOffset).clamp(0.0, rowHeight);
-
-                              // 사용 가능한 높이가 너무 낮을 때(축소 드래그 중): 컬러 도트 마커로 안전하게 표시
-                              if (availableHeight < 14.0) {
-                                return Padding(
-                                  padding: EdgeInsets.only(top: topOffset),
-                                  child: SizedBox(
-                                    height: availableHeight,
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: events.take(4).map((ev) {
-                                        Color dotColor = scheme.primary;
-                                        if (ev is Schedule) {
-                                          dotColor = _findSituationForSchedule(
-                                                      ev)
-                                                  ?.color ??
-                                              scheme.primary;
-                                        } else if (ev is TodoItem) {
-                                          dotColor = Colors.teal;
-                                        }
-                                        return Container(
-                                          margin: const EdgeInsets.symmetric(
-                                              horizontal: 1),
-                                          width: 4,
-                                          height: 4,
-                                          decoration: BoxDecoration(
-                                            color: dotColor,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        );
-                                      }).toList(),
-                                    ),
-                                  ),
-                                );
-                              }
-
-                              // 높이에 따라 배지 개수 결정 (27px 미만이면 1개 및 +N건, 27px 이상이면 최대 2개)
-                              final int maxBadges =
-                                  availableHeight >= 27.0 ? 2 : 1;
-                              final displayEvents =
-                                  events.take(maxBadges).toList();
-
-                              return Padding(
-                                padding: EdgeInsets.only(top: topOffset),
-                                child: ClipRect(
-                                  child: SizedBox(
-                                    height: availableHeight,
-                                    child: SingleChildScrollView(
-                                      physics:
-                                          const NeverScrollableScrollPhysics(),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          for (int i = 0;
-                                              i < displayEvents.length;
-                                              i++) ...[
-                                            Builder(
-                                              builder: (context) {
-                                                final ev = displayEvents[i];
-                                                final isLast = i ==
-                                                    displayEvents.length - 1;
-                                                final extraCount =
-                                                    events.length -
-                                                        displayEvents.length;
-                                                final extraText = (isLast &&
-                                                        extraCount > 0)
-                                                    ? ' +$extraCount'
-                                                    : '';
-
-                                                Color badgeColor =
-                                                    scheme.primary;
-                                                String title = '';
-                                                bool isCompleted = false;
-
-                                                if (ev is Schedule) {
-                                                  final sit =
-                                                      _findSituationForSchedule(
-                                                          ev);
-                                                  badgeColor = sit?.color ??
-                                                      scheme.primary;
-                                                  title = ev.title;
-                                                } else if (ev is TodoItem) {
-                                                  badgeColor = Colors.teal;
-                                                  title = ev.title;
-                                                  isCompleted = ev.isCompleted;
-                                                }
-
-                                                return Container(
-                                                  height: 12.5,
-                                                  width: double.infinity,
-                                                  margin:
-                                                      const EdgeInsets.symmetric(
-                                                    horizontal: 1.5,
-                                                    vertical: 0.5,
-                                                  ),
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                          horizontal: 2.5),
-                                                  alignment: Alignment.center,
-                                                  decoration: BoxDecoration(
-                                                    color: badgeColor
-                                                        .withValues(alpha: 0.18),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            2.5),
-                                                  ),
-                                                  child: Text(
-                                                    '$title$extraText',
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    textAlign: TextAlign.center,
-                                                    style: TextStyle(
-                                                      fontSize: 8.5,
-                                                      height: 1.1,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color: badgeColor,
-                                                      decoration: isCompleted
-                                                          ? TextDecoration
-                                                              .lineThrough
-                                                          : null,
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
                         ),
                       ),
                     ),
