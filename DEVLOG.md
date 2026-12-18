@@ -399,3 +399,66 @@ Google Calendar API v3 양방향 동기화(`syncSchedules`) 실행 시 다음과
 2. **앱 사용성 및 일관성**:
    - 할 일 화면과 캘린더 화면의 '시간 미지정 = 종일' 인터랙션이 통일되어 직관성 향상.
    - 종일 일정 등록 시 불필요한 외출 준비 알림 계산이 배제되어 안정성 강화.
+
+---
+
+## 2026-12-19: 코드 리뷰 지적 사항 및 실사용 버그 수정 (데이터 보존·동기화 안정성·알림 예약)
+
+- **작성일**: 2026-12-19
+- **작업자**: Antigravity AI Assistant & Developer
+- **관련 커밋**: `fix: 데이터 보존·동기화 안정성·알림 예약 버그 수정 및 회귀 테스트 추가`
+
+### 1. 배경 및 문제 원인 분석
+
+정적 코드 리뷰 및 로컬 소스 재검증을 통해 다음과 같은 데이터 손실·동기화 누락·알림 미발송 위험을 확인했습니다:
+
+1. **로컬 저장소 예외 삼킴 및 손상 데이터 덮어쓰기 위험**: `loadSchedules()` / `loadTodos()` / `loadSituations()`가 JSON 파싱 또는 항목 변환 오류를 삼킨 뒤 빈 목록/기본값으로 대체하여, 이후 저장 시 기존 사용자 데이터가 덮어씌워질 위험이 있었습니다. `save*` 메서드도 실패 여부를 호출자에게 전달하지 못했습니다.
+2. **백업 복원 원자성 부족 및 버전 불일치**: `importBackupJson()`이 섹션별로 파싱과 저장을 순차 실행해 후속 섹션 오류 시 부분 덮어쓰기가 가능했고, `exportBackupJson()`(`version: 3`)과 `buildBackupJsonString()`(`version: 1`)이 중복 구현되어 있었습니다.
+3. **원격 삭제 실패 시 tombstone 유실 및 페이지네이션 누락**: Calendar/Tasks 동기화에서 원격 `delete()` 예외를 무시하고 로컬 항목을 `survivors`에서 제거해 다음 동기화에서 항목이 부활할 수 있었습니다. 또한 `events.list`, `tasks.list`, Drive `files.list`가 `nextPageToken`을 따라가지 않아 다량 데이터 계정에서 누락이 발생할 수 있었습니다.
+4. **오프라인 삭제 증발 및 자동 동기화 플래그 미초기화**: `main.dart`의 `_loadInitialData()`가 `isDeleted` 항목을 미리 필터링해 앱 재시작 시 오프라인 삭제가 원격에 반영되지 않았으며, `_isGoogleCalendarSynced` / `_isGoogleTasksSynced`가 저장된 설정값으로 초기화되지 않아 재시작 직후 편집 시 디바운스 자동 동기화가 동작하지 않았습니다.
+5. **기타 실사용 결함**: 비반복 미래 일정의 준비시간 알림이 당일(`i = 0`)만 검사하여 예약되지 않던 문제, Drive 백업/목록 조회에 남아 있던 미인증 mock fallback, RRULE `BYMONTHDAY=-1` 파싱 시 `DateTime(year, month, 31)` 날짜 오버플로우.
+
+### 2. 주요 개선 및 구현 내용
+
+#### 2.1. 매달 말일 반복 지원 (`lib/models/schedule_model.dart`)
+- `bool repeatMonthEnd` 필드 추가(기본값 `false`) 및 `copyWith`, `toJson`, `fromJson`, `repeatSummaryText`, `_matchesPatternOn` 반영.
+- 기존 JSON에 `repeatMonthEnd`가 없어도 하위 호환되도록 기본값 `false` 유지.
+
+#### 2.2. 로컬 저장소 보호 및 원자적 백업 복원 (`lib/services/storage_service.dart`)
+- `StorageLoadResult<T>` 및 `loadSchedulesWithStatus()`, `loadSituationsWithStatus()`, `loadTodosWithStatus()` 추가.
+  - JSON 손상/타입 불일치/부분 항목 오류 시 원본 문자열을 `<key>_corrupted_backup` 및 `<key>_corrupted_at`에 보존하고 오류 상태를 반환하며, 정상 항목은 최대한 유지.
+- 모든 `save*` 메서드가 `Future<bool>`을 반환하고 예외 시 `debugPrint` 로깅하도록 개선.
+- `importBackupJson()`을 **전체 선파싱·검증 → 기존 값 스냅샷 → 저장 및 실패 시 즉시 롤백** 구조로 개편.
+- `exportBackupJson()`과 `buildBackupJsonString()`을 공용 `_buildBackupDataMap()`(`version: 3`)으로 통일.
+- 테스트 가능성을 위한 선택적 `prefsProvider` 및 `@visibleForTesting writeStringOverride` 주입 지원.
+
+#### 2.3. Google 동기화 안전성 강화 (`lib/services/google_sync_service.dart`)
+- `SyncResult<T>`에 `failedDeleteCount`, `failedUploadCount` 추가 및 실패 발생 시 결과 메시지에 반영.
+- Calendar/Tasks의 `isDeleted` 항목 처리 시 원격 삭제 성공 또는 `404`/`410`(이미 삭제됨)인 경우에만 tombstone을 제거하고, 그 외 오류에서는 `survivors`에 보존하여 재시도 가능하도록 수정(현재 동기화에서 재가져오기 방지를 위해 `processed*Ids`에 선등록).
+- `syncTodos()`의 개별 `insert`/`patch` 예외를 격리해 단일 실패가 전체 동기화를 중단시키지 않도록 보강.
+- Calendar `events.list`, Tasks `tasks.list`, Drive `files.list`(`listDriveBackups`, `_pruneDriveBackups`)에 `nextPageToken` 루프 기반 페이지네이션 적용.
+- `backupJsonToDrive()`, `listDriveBackups()`의 미인증 mock fallback(`'mock_drive_backup_...'`, `'mock_1'`) 제거.
+- `_applyRRuleToSchedule()`에서 `BYMONTHDAY=-1`을 `Schedule.daysInMonth(year, month)`와 `repeatMonthEnd: true`로 처리해 짧은 달 오버플로우 제거.
+
+#### 2.4. 미래 단일 일정 알림 예약 수정 (`lib/services/notification_service.dart`)
+- 순수 함수 `computeScheduleNotificationDays()`를 분리하고, 비반복 미래 일정도 `schedule.date` 기준으로 예약·취소하도록 수정.
+- 종일 일정(`isAllDay`) 알림 차단 가드 추가.
+
+#### 2.5. 앱 초기화 및 동기화 상태 정합성 수정 (`lib/main.dart`)
+- `_loadInitialData()`에서 `isDeleted` tombstone을 메모리에 유지하여 오프라인 삭제 후 재시작해도 원격 삭제가 동기화되도록 수정.
+- 저장된 연동 설정(`SettingsScreen.google*SyncNotifier`)으로 `_isGoogleCalendarSynced`, `_isGoogleTasksSynced`, `_googleConnectedEmail` 초기화.
+- 로드 오류(`hasError`) 감지 시 원본 백업 완료 안내 `SnackBar` 표시.
+- `_handleNotificationPayload()`에서 `!s.isDeleted` 필터 추가.
+
+#### 2.6. 회귀 테스트 추가 (`test/`)
+- `test/storage_service_test.dart` (신규): 손상 JSON 원본 보존, 부분 손상 항목 격리, 백업 중간 섹션 오류 차단, 저장 실패 롤백, `version: 3` 왕복 검증.
+- `test/google_sync_service_test.dart` (신규): Calendar/Tasks 삭제 실패(500) tombstone 유지 및 재가져오기 방지, `404`/`410` 정리, `nextPageToken` 다중 페이지(Tasks 105개 포함), Drive 미인증 시 mock 미반환, RRULE `BYMONTHDAY=-1` 짧은 달 보정 및 왕복 변환.
+- `test/notification_unit_test.dart` (확장): 비반복 미래 일정, 과거/삭제/종일/자동 기록 제외, 반복 일정 14일 범위 계산 테스트.
+
+### 3. 검증 결과
+
+1. **정적 분석**: `flutter analyze` → `No issues found!` (`33.0s`)
+2. **테스트**: `flutter test` → `27/27 passed` (`All tests passed!`)
+   - 대상: `calendar_cell_widget_test.dart`, `notification_unit_test.dart`, `storage_service_test.dart`, `google_sync_service_test.dart`, `widget_test.dart`
+3. **미실행/후속 확인 항목**:
+   - `flutter build apk --debug` 및 실기기 Google 계정 end-to-end(토큰 만료/권한 거부/네트워크 단절)·알림 권한 거부/재부팅 유지 여부는 별도 검증 예정.

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:projectbygo/models/schedule_model.dart';
 import 'package:projectbygo/models/todo_model.dart';
+import 'package:projectbygo/services/notification_service.dart';
 
 void main() {
   group('Notification & Reminder calculations', () {
@@ -71,6 +72,115 @@ void main() {
       final copied = fromJson.copyWith(clearReminderMinutes: true);
       expect(copied.reminderMinutesBefore, isNull);
       expect(copied.hasReminder, isFalse);
+    });
+  });
+
+  group('NotificationService.computeScheduleNotificationDays', () {
+    final now = DateTime(2026, 12, 19, 10, 0);
+
+    test('includes future non-repeating schedule dates beyond today', () {
+      final tomorrow = Schedule(
+        id: 's_tomorrow',
+        title: '내일 회의',
+        date: DateTime(2026, 12, 20),
+        time: '09:00',
+        prepMinutesBefore: 30,
+      );
+      final tenDaysAhead = Schedule(
+        id: 's_10d',
+        title: '열흘 뒤 일정',
+        date: DateTime(2026, 12, 29),
+        time: '14:00',
+        prepMinutesBefore: 15,
+      );
+
+      expect(
+        NotificationService.computeScheduleNotificationDays(tomorrow, now: now),
+        [DateTime(2026, 12, 20)],
+      );
+      expect(
+        NotificationService.computeScheduleNotificationDays(
+          tenDaysAhead,
+          now: now,
+        ),
+        [DateTime(2026, 12, 29)],
+      );
+    });
+
+    test('returns empty for past, deleted, all-day, or auto-record schedules', () {
+      final past = Schedule(
+        id: 's_past',
+        title: '지난 일정',
+        date: DateTime(2026, 12, 19),
+        time: '09:00',
+        prepMinutesBefore: 30,
+      );
+      final deleted = Schedule(
+        id: 's_del',
+        title: '삭제 일정',
+        date: DateTime(2026, 12, 20),
+        time: '09:00',
+        prepMinutesBefore: 30,
+        isDeleted: true,
+      );
+      final allDay = Schedule(
+        id: 's_all_day',
+        title: '종일 일정',
+        date: DateTime(2026, 12, 20),
+        time: '00:00',
+        prepMinutesBefore: 30,
+        isAllDay: true,
+      );
+      final autoRecord = Schedule(
+        id: 's_auto',
+        title: '자동 기록',
+        date: DateTime(2026, 12, 20),
+        time: '12:00',
+        prepMinutesBefore: 15,
+        isAutoRecord: true,
+      );
+
+      expect(
+        NotificationService.computeScheduleNotificationDays(past, now: now),
+        isEmpty,
+      );
+      expect(
+        NotificationService.computeScheduleNotificationDays(deleted, now: now),
+        isEmpty,
+      );
+      expect(
+        NotificationService.computeScheduleNotificationDays(allDay, now: now),
+        isEmpty,
+      );
+      expect(
+        NotificationService.computeScheduleNotificationDays(
+          autoRecord,
+          now: now,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('returns future occurrences for repeating daily schedule within horizon', () {
+      final daily = Schedule(
+        id: 's_daily',
+        title: '매일 운동',
+        date: DateTime(2026, 12, 19),
+        time: '09:00',
+        prepMinutesBefore: 30,
+        repeatType: ScheduleRepeatType.daily,
+      );
+
+      final days = NotificationService.computeScheduleNotificationDays(
+        daily,
+        now: now,
+        horizonDays: 14,
+      );
+
+      // Today (Dec 19 08:30) is before now (10:00), so Dec 20 .. Jan 1 (13 days)
+      expect(days, hasLength(13));
+      expect(days.first, DateTime(2026, 12, 20));
+      expect(days.last, DateTime(2027, 1, 1));
     });
   });
 }

@@ -8,6 +8,7 @@ import 'package:googleapis/tasks/v1.dart' as tasks;
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:http/http.dart' as http;
 
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
@@ -18,6 +19,8 @@ class SyncResult<T> {
   final int uploadedCount;
   final int downloadedCount;
   final int deletedCount;
+  final int failedDeleteCount;
+  final int failedUploadCount;
   final bool usedMockFallback;
   final String message;
 
@@ -26,6 +29,8 @@ class SyncResult<T> {
     this.uploadedCount = 0,
     this.downloadedCount = 0,
     this.deletedCount = 0,
+    this.failedDeleteCount = 0,
+    this.failedUploadCount = 0,
     this.usedMockFallback = false,
     required this.message,
   });
@@ -199,45 +204,82 @@ class GoogleSyncService {
     _currentUser = null;
   }
 
+  bool _isAlreadyDeletedRemoteError(Object error) {
+    return error is cal.DetailedApiRequestError &&
+        (error.status == 404 || error.status == 410);
+  }
+
+  Future<http.Client?> _resolveHttpClient(http.Client? clientOverride) async {
+    if (clientOverride != null) return clientOverride;
+    _currentUser ??= _googleSignIn.currentUser ??
+        await _googleSignIn.signInSilently(suppressErrors: true);
+    return _currentUser != null
+        ? await _googleSignIn.authenticatedClient()
+        : null;
+  }
+
+  String _formatSyncSummaryMessage({
+    required String featureLabel,
+    required int uploaded,
+    required int downloaded,
+    required int deleted,
+    required int failedDeletes,
+    required int failedUploads,
+  }) {
+    final failureParts = <String>[
+      if (failedUploads > 0) '업로드 실패 $failedUploads',
+      if (failedDeletes > 0) '삭제 실패 $failedDeletes',
+    ];
+    final base =
+        '$featureLabel 동기화 완료 (업로드 $uploaded · 가져오기 $downloaded · 삭제 $deleted)';
+    if (failureParts.isEmpty) return base;
+    return '$base · ${failureParts.join(' · ')}';
+  }
+
   // ===========================================================================
   // 1. 구글 캘린더 양방향 동기화 (Schedules)
   // ===========================================================================
   Future<SyncResult<Schedule>> syncSchedules({
     required List<Schedule> localSchedules,
     required List<Situation> situations,
+    @visibleForTesting http.Client? clientOverride,
+    @visibleForTesting String? timeZoneOverride,
   }) async {
     final workingList = localSchedules
         .map((s) => s.copyWith(lastEditedTime: s.lastEditedTime))
         .toList();
 
     try {
-      _currentUser ??= _googleSignIn.currentUser ??
-          await _googleSignIn.signInSilently(suppressErrors: true);
-
-      final httpClient = _currentUser != null
-          ? await _googleSignIn.authenticatedClient()
-          : null;
+      final httpClient = await _resolveHttpClient(clientOverride);
 
       if (httpClient == null) {
         throw Exception('Google 계정에 로그인되어 있지 않거나 인증 클라이언트를 생성할 수 없습니다. 설정에서 다시 로그인해 주세요.');
       }
 
       final calendarApi = cal.CalendarApi(httpClient);
-      final localTimeZone = await _getLocalTimeZone();
+      final localTimeZone = timeZoneOverride ?? await _getLocalTimeZone();
       final now = DateTime.now();
       final timeMin = DateTime(now.year - 1, 1, 1).toUtc();
       final timeMax = DateTime(now.year + 2, 12, 31, 23, 59, 59).toUtc();
 
-      final eventsResult = await calendarApi.events.list(
-        'primary',
-        timeMin: timeMin,
-        timeMax: timeMax,
-        maxResults: 2500,
-        singleEvents: false,
-        showDeleted: true,
-      );
+      final remoteEvents = <cal.Event>[];
+      String? pageToken;
+      do {
+        final eventsResult = await calendarApi.events.list(
+          'primary',
+          timeMin: timeMin,
+          timeMax: timeMax,
+          maxResults: 2500,
+          singleEvents: false,
+          showDeleted: true,
+          pageToken: pageToken,
+        );
+        if (eventsResult.items != null) {
+          remoteEvents.addAll(eventsResult.items!);
+        }
+        pageToken = eventsResult.nextPageToken;
+      } while (pageToken != null && pageToken.isNotEmpty);
 
-      final remoteEvents = eventsResult.items ?? <cal.Event>[];
       final remoteMap = <String, cal.Event>{};
       for (final ev in remoteEvents) {
         if (ev.id != null) {
@@ -248,22 +290,35 @@ class GoogleSyncService {
       int uploaded = 0;
       int downloaded = 0;
       int deleted = 0;
+      int failedDeletes = 0;
+      int failedUploads = 0;
       final survivors = <Schedule>[];
       final processedGoogleIds = <String>{};
 
       for (final local in workingList) {
         // 1) 로컬 휴지통(Soft Delete) 항목 처리
         if (local.isDeleted) {
-          if (local.googleEventId != null &&
-              local.googleEventId!.trim().isNotEmpty &&
-              !local.googleEventId!.startsWith('gcal_')) {
-            try {
-              await calendarApi.events.delete('primary', local.googleEventId!);
-            } catch (_) {}
-            processedGoogleIds.add(local.googleEventId!);
+          final gid = local.googleEventId;
+          if (gid == null || gid.trim().isEmpty || gid.startsWith('gcal_')) {
+            deleted++;
+            continue;
           }
-          deleted++;
-          continue; // 영구 삭제 (survivors에 넣지 않음)
+          processedGoogleIds.add(gid);
+          try {
+            await calendarApi.events.delete('primary', gid);
+            deleted++;
+          } catch (deleteErr) {
+            if (_isAlreadyDeletedRemoteError(deleteErr)) {
+              deleted++;
+            } else {
+              debugPrint(
+                '[GoogleSyncService] delete failed for $gid ("${local.title}"): $deleteErr. Retaining tombstone.',
+              );
+              survivors.add(local);
+              failedDeletes++;
+            }
+          }
+          continue;
         }
 
         // 2) 아직 구글에 올라가지 않은 신규 로컬 일정 또는 이전 목(mock) ID 일정 -> Insert
@@ -292,6 +347,7 @@ class GoogleSyncService {
           } catch (insertErr) {
             debugPrint('[GoogleSyncService] insert failed for "${local.title}": $insertErr');
             survivors.add(local);
+            failedUploads++;
           }
           continue;
         }
@@ -387,6 +443,7 @@ class GoogleSyncService {
                 '[GoogleSyncService] patch also failed for $gid ("${local.title}"): $patchErr. Keeping local safe.',
               );
               survivors.add(local);
+              failedUploads++;
             }
           }
         } else if (remoteUpdated.isAfter(
@@ -418,9 +475,17 @@ class GoogleSyncService {
         uploadedCount: uploaded,
         downloadedCount: downloaded,
         deletedCount: deleted,
+        failedDeleteCount: failedDeletes,
+        failedUploadCount: failedUploads,
         usedMockFallback: false,
-        message:
-            '구글 캘린더 동기화 완료 (업로드 $uploaded · 가져오기 $downloaded · 삭제 $deleted)',
+        message: _formatSyncSummaryMessage(
+          featureLabel: '구글 캘린더',
+          uploaded: uploaded,
+          downloaded: downloaded,
+          deleted: deleted,
+          failedDeletes: failedDeletes,
+          failedUploads: failedUploads,
+        ),
       );
     } catch (e, stack) {
       debugPrint('[GoogleSyncService] syncSchedules error: $e\n$stack');
@@ -434,33 +499,37 @@ class GoogleSyncService {
   // ===========================================================================
   Future<SyncResult<TodoItem>> syncTodos({
     required List<TodoItem> localTodos,
+    @visibleForTesting http.Client? clientOverride,
   }) async {
     final workingList = localTodos
         .map((t) => t.copyWith(lastEditedTime: t.lastEditedTime))
         .toList();
 
     try {
-      _currentUser ??= _googleSignIn.currentUser ??
-          await _googleSignIn.signInSilently(suppressErrors: true);
-
-      final httpClient = _currentUser != null
-          ? await _googleSignIn.authenticatedClient()
-          : null;
+      final httpClient = await _resolveHttpClient(clientOverride);
 
       if (httpClient == null) {
         throw Exception('Google 계정에 로그인되어 있지 않거나 인증 클라이언트를 생성할 수 없습니다. 설정에서 다시 로그인해 주세요.');
       }
 
       final tasksApi = tasks.TasksApi(httpClient);
-      final tasksResult = await tasksApi.tasks.list(
-        '@default',
-        showCompleted: true,
-        showHidden: true,
-        showDeleted: true,
-        maxResults: 100,
-      );
+      final remoteTasks = <tasks.Task>[];
+      String? pageToken;
+      do {
+        final tasksResult = await tasksApi.tasks.list(
+          '@default',
+          showCompleted: true,
+          showHidden: true,
+          showDeleted: true,
+          maxResults: 100,
+          pageToken: pageToken,
+        );
+        if (tasksResult.items != null) {
+          remoteTasks.addAll(tasksResult.items!);
+        }
+        pageToken = tasksResult.nextPageToken;
+      } while (pageToken != null && pageToken.isNotEmpty);
 
-      final remoteTasks = tasksResult.items ?? <tasks.Task>[];
       final remoteMap = <String, tasks.Task>{};
       for (final tk in remoteTasks) {
         if (tk.id != null) {
@@ -471,21 +540,34 @@ class GoogleSyncService {
       int uploaded = 0;
       int downloaded = 0;
       int deleted = 0;
+      int failedDeletes = 0;
+      int failedUploads = 0;
       final survivors = <TodoItem>[];
       final processedTaskIds = <String>{};
 
       for (final local in workingList) {
         // 1) 로컬 휴지통(Soft Delete) 처리
         if (local.isDeleted) {
-          if (local.googleTaskId != null &&
-              local.googleTaskId!.trim().isNotEmpty &&
-              !local.googleTaskId!.startsWith('gtask_')) {
-            try {
-              await tasksApi.tasks.delete('@default', local.googleTaskId!);
-            } catch (_) {}
-            processedTaskIds.add(local.googleTaskId!);
+          final tid = local.googleTaskId;
+          if (tid == null || tid.trim().isEmpty || tid.startsWith('gtask_')) {
+            deleted++;
+            continue;
           }
-          deleted++;
+          processedTaskIds.add(tid);
+          try {
+            await tasksApi.tasks.delete('@default', tid);
+            deleted++;
+          } catch (deleteErr) {
+            if (_isAlreadyDeletedRemoteError(deleteErr)) {
+              deleted++;
+            } else {
+              debugPrint(
+                '[GoogleSyncService] task delete failed for $tid ("${local.title}"): $deleteErr. Retaining tombstone.',
+              );
+              survivors.add(local);
+              failedDeletes++;
+            }
+          }
           continue;
         }
 
@@ -495,15 +577,24 @@ class GoogleSyncService {
             local.googleTaskId!.startsWith('gtask_');
 
         if (isNotUploadedYet) {
-          final taskToInsert = _todoToGoogleTask(local);
-          final created = await tasksApi.tasks.insert(taskToInsert, '@default');
-          final updatedLocal = local.copyWith(
-            googleTaskId: created.id,
-            lastEditedTime: _parseRfc3339(created.updated) ?? DateTime.now(),
-          );
-          if (created.id != null) processedTaskIds.add(created.id!);
-          survivors.add(updatedLocal);
-          uploaded++;
+          try {
+            final taskToInsert = _todoToGoogleTask(local);
+            final created =
+                await tasksApi.tasks.insert(taskToInsert, '@default');
+            final updatedLocal = local.copyWith(
+              googleTaskId: created.id,
+              lastEditedTime: _parseRfc3339(created.updated) ?? DateTime.now(),
+            );
+            if (created.id != null) processedTaskIds.add(created.id!);
+            survivors.add(updatedLocal);
+            uploaded++;
+          } catch (insertErr) {
+            debugPrint(
+              '[GoogleSyncService] task insert failed for "${local.title}": $insertErr',
+            );
+            survivors.add(local);
+            failedUploads++;
+          }
           continue;
         }
 
@@ -531,19 +622,27 @@ class GoogleSyncService {
         if (local.lastEditedTime.isAfter(
           remoteUpdated.add(const Duration(seconds: 2)),
         )) {
-          final taskToPatch = _todoToGoogleTask(local, existingRemote: remote);
-          final patched = await tasksApi.tasks.patch(
-            taskToPatch,
-            '@default',
-            tid,
-          );
-          survivors.add(
-            local.copyWith(
-              lastEditedTime:
-                  _parseRfc3339(patched.updated) ?? local.lastEditedTime,
-            ),
-          );
-          uploaded++;
+          try {
+            final taskToPatch = _todoToGoogleTask(local, existingRemote: remote);
+            final patched = await tasksApi.tasks.patch(
+              taskToPatch,
+              '@default',
+              tid,
+            );
+            survivors.add(
+              local.copyWith(
+                lastEditedTime:
+                    _parseRfc3339(patched.updated) ?? local.lastEditedTime,
+              ),
+            );
+            uploaded++;
+          } catch (patchErr) {
+            debugPrint(
+              '[GoogleSyncService] task patch failed for $tid ("${local.title}"): $patchErr. Keeping local safe.',
+            );
+            survivors.add(local);
+            failedUploads++;
+          }
         } else if (remoteUpdated.isAfter(
           local.lastEditedTime.add(const Duration(seconds: 2)),
         )) {
@@ -574,9 +673,17 @@ class GoogleSyncService {
         uploadedCount: uploaded,
         downloadedCount: downloaded,
         deletedCount: deleted,
+        failedDeleteCount: failedDeletes,
+        failedUploadCount: failedUploads,
         usedMockFallback: false,
-        message:
-            '구글 태스크 동기화 완료 (업로드 $uploaded · 가져오기 $downloaded · 삭제 $deleted)',
+        message: _formatSyncSummaryMessage(
+          featureLabel: '구글 태스크',
+          uploaded: uploaded,
+          downloaded: downloaded,
+          deleted: deleted,
+          failedDeletes: failedDeletes,
+          failedUploads: failedUploads,
+        ),
       );
     } catch (e, stack) {
       debugPrint('[GoogleSyncService] syncTodos error: $e\n$stack');
@@ -744,6 +851,7 @@ class GoogleSyncService {
       repeatWeekdays: existingLocal?.repeatWeekdays ?? const [],
       repeatEndDate: existingLocal?.repeatEndDate,
       repeatCount: existingLocal?.repeatCount,
+      repeatMonthEnd: existingLocal?.repeatMonthEnd ?? false,
       excludedDates: existingLocal?.excludedDates ?? const [],
       googleEventId: event.id,
       lastEditedTime: event.updated?.toLocal() ?? DateTime.now(),
@@ -761,6 +869,13 @@ class GoogleSyncService {
 
     return baseSchedule;
   }
+
+  @visibleForTesting
+  String? scheduleToRRuleForTest(Schedule s) => _scheduleToRRule(s);
+
+  @visibleForTesting
+  Schedule applyRRuleForTest(Schedule base, String rruleLine) =>
+      _applyRRuleToSchedule(base, rruleLine);
 
   String? _scheduleToRRule(Schedule s) {
     if (!s.isRepeating) return null;
@@ -786,7 +901,7 @@ class GoogleSyncService {
         break;
       case ScheduleRepeatType.monthly:
         parts.add('FREQ=MONTHLY');
-        if (s.date.day >= 31) {
+        if (s.repeatMonthEnd || s.date.day >= 31) {
           parts.add('BYMONTHDAY=-1');
         } else {
           parts.add('BYMONTHDAY=${s.date.day}');
@@ -884,9 +999,11 @@ class GoogleSyncService {
       }
     }
 
+    final isMonthEnd = map['BYMONTHDAY'] == '-1';
     DateTime adjustedDate = base.date;
-    if (map['BYMONTHDAY'] == '-1') {
-      adjustedDate = DateTime(base.date.year, base.date.month, 31);
+    if (isMonthEnd) {
+      final lastDay = Schedule.daysInMonth(base.date.year, base.date.month);
+      adjustedDate = DateTime(base.date.year, base.date.month, lastDay);
     }
 
     return base.copyWith(
@@ -896,6 +1013,7 @@ class GoogleSyncService {
       repeatWeekdays: weekdays,
       repeatCount: count,
       repeatEndDate: untilDate,
+      repeatMonthEnd: isMonthEnd,
     );
   }
 
@@ -1012,19 +1130,16 @@ class GoogleSyncService {
 
   Future<String?> backupJsonToDrive({
     required String jsonContent,
-    bool allowMock = true,
+    @visibleForTesting http.Client? clientOverride,
   }) async {
     try {
-      _currentUser ??= _googleSignIn.currentUser ??
-          await _googleSignIn.signInSilently(suppressErrors: true);
-
-      final httpClient = _currentUser != null
-          ? await _googleSignIn.authenticatedClient()
-          : null;
+      final httpClient = await _resolveHttpClient(clientOverride);
 
       if (httpClient == null) {
-        // 모의 백업 성공 시뮬레이션
-        return 'mock_drive_backup_${DateTime.now().millisecondsSinceEpoch}';
+        debugPrint(
+          '[GoogleSyncService] backupJsonToDrive skipped: no authenticated client.',
+        );
+        return null;
       }
 
       final driveApi = drive.DriveApi(httpClient);
@@ -1059,41 +1174,43 @@ class GoogleSyncService {
       await _pruneDriveBackups(driveApi);
 
       return uploadedFile.id;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[GoogleSyncService] backupJsonToDrive error: $e');
       return null;
     }
   }
 
-  Future<List<DriveBackupInfo>> listDriveBackups() async {
+  Future<List<DriveBackupInfo>> listDriveBackups({
+    @visibleForTesting http.Client? clientOverride,
+  }) async {
     try {
-      _currentUser ??= _googleSignIn.currentUser ??
-          await _googleSignIn.signInSilently(suppressErrors: true);
-
-      final httpClient = _currentUser != null
-          ? await _googleSignIn.authenticatedClient()
-          : null;
+      final httpClient = await _resolveHttpClient(clientOverride);
 
       if (httpClient == null) {
-        return [
-          DriveBackupInfo(
-            id: 'mock_1',
-            fileName: 'bygo_backup_mock_latest.json',
-            createdTime: DateTime.now(),
-            sizeBytes: 1024,
-          ),
-        ];
+        debugPrint(
+          '[GoogleSyncService] listDriveBackups skipped: no authenticated client.',
+        );
+        return <DriveBackupInfo>[];
       }
 
       final driveApi = drive.DriveApi(httpClient);
-      final fileList = await driveApi.files.list(
-        spaces: 'appDataFolder',
-        q: "name contains '$_driveBackupPrefix' and trashed = false",
-        orderBy: 'createdTime desc',
-        $fields: 'files(id, name, createdTime, size)',
-      );
+      final allFiles = <drive.File>[];
+      String? pageToken;
+      do {
+        final fileList = await driveApi.files.list(
+          spaces: 'appDataFolder',
+          q: "name contains '$_driveBackupPrefix' and trashed = false",
+          orderBy: 'createdTime desc',
+          $fields: 'nextPageToken, files(id, name, createdTime, size)',
+          pageToken: pageToken,
+        );
+        if (fileList.files != null) {
+          allFiles.addAll(fileList.files!);
+        }
+        pageToken = fileList.nextPageToken;
+      } while (pageToken != null && pageToken.isNotEmpty);
 
-      final files = fileList.files ?? <drive.File>[];
-      return files.map((f) {
+      return allFiles.map((f) {
         return DriveBackupInfo(
           id: f.id ?? '',
           fileName: f.name ?? 'unknown.json',
@@ -1101,19 +1218,18 @@ class GoogleSyncService {
           sizeBytes: int.tryParse(f.size ?? '0') ?? 0,
         );
       }).toList();
-    } catch (_) {
-      return [];
+    } catch (e) {
+      debugPrint('[GoogleSyncService] listDriveBackups error: $e');
+      return <DriveBackupInfo>[];
     }
   }
 
-  Future<String?> downloadDriveBackupJson(String fileId) async {
+  Future<String?> downloadDriveBackupJson(
+    String fileId, {
+    @visibleForTesting http.Client? clientOverride,
+  }) async {
     try {
-      _currentUser ??= _googleSignIn.currentUser ??
-          await _googleSignIn.signInSilently(suppressErrors: true);
-
-      final httpClient = _currentUser != null
-          ? await _googleSignIn.authenticatedClient()
-          : null;
+      final httpClient = await _resolveHttpClient(clientOverride);
 
       if (httpClient == null) {
         return null;
@@ -1130,23 +1246,32 @@ class GoogleSyncService {
         bytes.addAll(chunk);
       }
       return utf8.decode(bytes);
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[GoogleSyncService] downloadDriveBackupJson error: $e');
       return null;
     }
   }
 
   Future<void> _pruneDriveBackups(drive.DriveApi driveApi) async {
     try {
-      final fileList = await driveApi.files.list(
-        spaces: 'appDataFolder',
-        q: "name contains '$_driveBackupPrefix' and trashed = false",
-        orderBy: 'createdTime desc',
-        $fields: 'files(id, name, createdTime)',
-      );
+      final allFiles = <drive.File>[];
+      String? pageToken;
+      do {
+        final fileList = await driveApi.files.list(
+          spaces: 'appDataFolder',
+          q: "name contains '$_driveBackupPrefix' and trashed = false",
+          orderBy: 'createdTime desc',
+          $fields: 'nextPageToken, files(id, name, createdTime)',
+          pageToken: pageToken,
+        );
+        if (fileList.files != null) {
+          allFiles.addAll(fileList.files!);
+        }
+        pageToken = fileList.nextPageToken;
+      } while (pageToken != null && pageToken.isNotEmpty);
 
-      final files = fileList.files ?? <drive.File>[];
-      if (files.length > _maxDriveBackupVersions) {
-        final toDelete = files.sublist(_maxDriveBackupVersions);
+      if (allFiles.length > _maxDriveBackupVersions) {
+        final toDelete = allFiles.sublist(_maxDriveBackupVersions);
         for (final f in toDelete) {
           if (f.id != null) {
             try {
@@ -1155,7 +1280,9 @@ class GoogleSyncService {
           }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[GoogleSyncService] _pruneDriveBackups error: $e');
+    }
   }
 }
 

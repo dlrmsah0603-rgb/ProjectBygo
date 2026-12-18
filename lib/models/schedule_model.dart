@@ -41,6 +41,7 @@ class Schedule {
   List<int> repeatWeekdays; // 1(월) ~ 7(일)
   DateTime? repeatEndDate; // 반복 종료일
   int? repeatCount; // 총 반복 횟수 제한
+  bool repeatMonthEnd; // 매달 말일 반복 여부 (RRULE BYMONTHDAY=-1)
   List<String> excludedDates; // 예외(삭제/분리) 처리된 날짜 목록 ('yyyy-MM-dd')
 
   int? prepMinutesBefore; // 사전 준비시간(분)
@@ -65,6 +66,7 @@ class Schedule {
     List<int>? repeatWeekdays,
     this.repeatEndDate,
     this.repeatCount,
+    this.repeatMonthEnd = false,
     List<String>? excludedDates,
     this.prepMinutesBefore,
     this.isAllDay = false,
@@ -147,6 +149,7 @@ class Schedule {
     bool clearRepeatEndDate = false,
     int? repeatCount,
     bool clearRepeatCount = false,
+    bool? repeatMonthEnd,
     List<String>? excludedDates,
     int? prepMinutesBefore,
     bool clearPrepMinutes = false,
@@ -183,6 +186,7 @@ class Schedule {
       repeatEndDate:
           clearRepeatEndDate ? null : (repeatEndDate ?? this.repeatEndDate),
       repeatCount: clearRepeatCount ? null : (repeatCount ?? this.repeatCount),
+      repeatMonthEnd: repeatMonthEnd ?? this.repeatMonthEnd,
       excludedDates: excludedDates != null
           ? List<String>.from(excludedDates)
           : List<String>.from(this.excludedDates),
@@ -268,7 +272,7 @@ class Schedule {
         break;
       case ScheduleRepeatType.monthly:
         base = n == 1 ? '매달 ${date.day}일' : '$n개월마다 ${date.day}일';
-        if (date.day >= 29) base += ' (말일 보정)';
+        if (repeatMonthEnd || date.day >= 29) base += ' (말일 보정)';
         break;
       case ScheduleRepeatType.yearly:
         base = n == 1
@@ -332,7 +336,8 @@ class Schedule {
             (target.year - start.year) * 12 + (target.month - start.month);
         if (monthDiff < 0 || monthDiff % interval != 0) return false;
         final maxDay = daysInMonth(target.year, target.month);
-        final expectedDay = start.day > maxDay ? maxDay : start.day;
+        final expectedDay =
+            (repeatMonthEnd || start.day > maxDay) ? maxDay : start.day;
         return target.day == expectedDay;
       case ScheduleRepeatType.yearly:
         final yearDiff = target.year - start.year;
@@ -452,6 +457,7 @@ class Schedule {
         'repeatWeekdays': repeatWeekdays,
         'repeatEndDate': repeatEndDate?.toIso8601String(),
         'repeatCount': repeatCount,
+        'repeatMonthEnd': repeatMonthEnd,
         'excludedDates': excludedDates,
         'prepMinutesBefore': prepMinutesBefore,
         'isAllDay': isAllDay,
@@ -518,6 +524,7 @@ class Schedule {
           ? DateTime.tryParse(json['repeatEndDate'] as String)
           : null,
       repeatCount: (json['repeatCount'] as num?)?.toInt(),
+      repeatMonthEnd: (json['repeatMonthEnd'] as bool?) ?? false,
       excludedDates: ((json['excludedDates'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),

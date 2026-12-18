@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -158,28 +158,69 @@ class NotificationService {
     );
   }
 
-  /// 단일 일정의 사전 준비시간 알림 예약 (향후 14일 내 발생 항목)
+  /// 일정의 알림 예약 대상 날짜 목록 계산 (순수 함수)
+  @visibleForTesting
+  static List<DateTime> computeScheduleNotificationDays(
+    Schedule schedule, {
+    required DateTime now,
+    DateTime? fromDate,
+    int horizonDays = 14,
+  }) {
+    if (schedule.isDeleted ||
+        schedule.isAutoRecord ||
+        schedule.isAllDay ||
+        !schedule.hasPrepTime) {
+      return const [];
+    }
+
+    if (!schedule.isRepeating) {
+      final singleDay = DateTime(
+        schedule.date.year,
+        schedule.date.month,
+        schedule.date.day,
+      );
+      if (!schedule.occursOn(singleDay)) return const [];
+      final prepDateTime = schedule.prepDateTimeForDay(singleDay);
+      if (prepDateTime == null || !prepDateTime.isAfter(now)) {
+        return const [];
+      }
+      return <DateTime>[singleDay];
+    }
+
+    final startDay = fromDate ?? DateTime(now.year, now.month, now.day);
+    final result = <DateTime>[];
+    for (int i = 0; i < horizonDays; i++) {
+      final day = startDay.add(Duration(days: i));
+      if (!schedule.occursOn(day)) continue;
+      final prepDateTime = schedule.prepDateTimeForDay(day);
+      if (prepDateTime == null || !prepDateTime.isAfter(now)) continue;
+      result.add(day);
+    }
+    return result;
+  }
+
+  /// 단일 일정의 사전 준비시간 알림 예약 (단일 미래 일정 및 반복 일정 향후 14일)
   Future<void> scheduleForSchedule(Schedule schedule,
       {Situation? situation, DateTime? fromDate}) async {
-    // 이전 등록 알림 정리 (향후 14일 발생 범위 ID 취소)
-    await cancelForSchedule(schedule.id);
+    // 이전 등록 알림 정리 (향후 30일 + 단일 일정 날짜 ID 취소)
+    await cancelForSchedule(schedule.id, specificDate: schedule.date);
 
     if (!_scheduleNotificationsEnabled ||
         schedule.isDeleted ||
         schedule.isAutoRecord ||
+        schedule.isAllDay ||
         !schedule.hasPrepTime) {
       return;
     }
 
     final now = DateTime.now();
-    final startDay = fromDate ?? DateTime(now.year, now.month, now.day);
+    final targetDays = computeScheduleNotificationDays(
+      schedule,
+      now: now,
+      fromDate: fromDate,
+    );
 
-    // 단일 또는 반복 일정에 대해 향후 14일 발생 분 확인 후 알림 등록
-    final maxDays = schedule.isRepeating ? 14 : 1;
-    for (int i = 0; i < maxDays; i++) {
-      final day = startDay.add(Duration(days: i));
-      if (!schedule.occursOn(day)) continue;
-
+    for (final day in targetDays) {
       final prepDateTime = schedule.prepDateTimeForDay(day);
       if (prepDateTime == null || !prepDateTime.isAfter(now)) continue;
 
@@ -212,7 +253,7 @@ class NotificationService {
   }
 
   /// 일정 알림 취소
-  Future<void> cancelForSchedule(String scheduleId) async {
+  Future<void> cancelForSchedule(String scheduleId, {DateTime? specificDate}) async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     // 앞뒤 30일 범위 ID 취소
@@ -220,6 +261,12 @@ class NotificationService {
       final day = today.add(Duration(days: i));
       final notifId = _generateNotificationId('sc_${scheduleId}_${day.year}_${day.month}_${day.day}');
       await _localNotifications.cancel(notifId);
+    }
+    if (specificDate != null) {
+      final specificId = _generateNotificationId(
+        'sc_${scheduleId}_${specificDate.year}_${specificDate.month}_${specificDate.day}',
+      );
+      await _localNotifications.cancel(specificId);
     }
   }
 

@@ -1,4 +1,4 @@
-﻿import 'services/notification_service.dart';
+import 'services/notification_service.dart';
 // ignore_for_file: unused_field
 
 import 'dart:async';
@@ -117,7 +117,9 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
 
     if (payload.startsWith('schedule:')) {
       final scheduleId = payload.replaceFirst('schedule:', '');
-      final sc = _schedules.where((s) => s.id == scheduleId).firstOrNull;
+      final sc = _schedules
+          .where((s) => !s.isDeleted && s.id == scheduleId)
+          .firstOrNull;
       if (sc != null && sc.situationName != null) {
         final sit = _situations.where((s) => s.name == sc.situationName).firstOrNull;
         if (sit != null) {
@@ -138,9 +140,12 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   }
   Future<void> _loadInitialData() async {
     await SettingsScreen.ensureSyncPrefsLoaded();
-    final schedules = await _storage.loadSchedules();
-    final situations = await _storage.loadSituations();
-    final todos = await _storage.loadTodos();
+    final schedulesResult = await _storage.loadSchedulesWithStatus();
+    final situationsResult = await _storage.loadSituationsWithStatus();
+    final todosResult = await _storage.loadTodosWithStatus();
+    final schedules = schedulesResult.items;
+    final situations = situationsResult.items;
+    final todos = todosResult.items;
     final themeMode = await _storage.loadThemeMode();
     final seedColor = await _storage.loadSeedColor();
     final showTips = await _storage.loadShowTips();
@@ -158,9 +163,10 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
 
     if (!mounted) return;
     setState(() {
-      _schedules = schedules.where((s) => !s.isDeleted).toList();
+      // 동기화 시 오프라인 삭제(tombstone)가 유실되지 않도록 isDeleted 항목을 메모리에 유지
+      _schedules = schedules;
       _situations = situations;
-      _todos = todos.where((t) => !t.isDeleted).toList();
+      _todos = todos;
       _themeMode = themeMode;
       _seedColorValue = seedColor;
       _showTips = showTips;
@@ -169,10 +175,30 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       _dailyResetTime = dailyResetTime;
       _lastDailyResetKey = lastDailyResetKey;
       _resetExecutedKeys = resetKeys;
+      _isGoogleCalendarSynced = SettingsScreen.googleCalendarSyncNotifier.value;
+      _isGoogleTasksSynced = SettingsScreen.googleTasksSyncNotifier.value;
+      _googleConnectedEmail = SettingsScreen.googleEmailNotifier.value;
       _selectedSituationId ??=
           situations.isNotEmpty ? situations.first.id : null;
       _isLoaded = true;
     });
+
+    if (schedulesResult.hasError ||
+        situationsResult.hasError ||
+        todosResult.hasError) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _messengerKey.currentState?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              '일부 저장 데이터 형식이 손상되어 원본을 백업해 두었습니다. 필요한 경우 설정에서 백업을 복원해 주세요.',
+            ),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 5),
+          ),
+        );
+      });
+    }
 
     _startLifecycleTimer();
     _triggerBackgroundAutoSync();
