@@ -323,4 +323,67 @@ void main() {
       expect(await storage.loadCalendarShowTodos(), isFalse);
     });
   });
+
+  group('Schedule per-date checklist isolation', () {
+    test('tracks checked item IDs independently per date, ignores deleted IDs, and deep copies', () {
+      final dayA = DateTime(2026, 12, 22);
+      final dayB = DateTime(2026, 12, 23);
+      final schedule = Schedule(
+        id: 'sc_iso',
+        date: dayA,
+        title: '출근',
+        time: '09:00',
+        repeatType: ScheduleRepeatType.daily,
+        situationName: '출근',
+      );
+
+      schedule.setChecklistItemChecked(dayA, 'i1', true);
+      schedule.setChecklistItemChecked(dayA, 'deleted_item', true);
+
+      expect(schedule.isChecklistItemChecked(dayA, 'i1'), isTrue);
+      expect(schedule.isChecklistItemChecked(dayB, 'i1'), isFalse);
+      expect(schedule.checkedCountForDate(dayA, ['i1', 'i2']), 1);
+      expect(schedule.checklistProgressForDate(dayA, ['i1', 'i2']), 0.5);
+      expect(schedule.isChecklistCompleteForDate(dayA, ['i1', 'i2']), isFalse);
+
+      schedule.setAllChecklistItemsChecked(dayA, ['i1', 'i2'], true);
+      expect(schedule.isChecklistCompleteForDate(dayA, ['i1', 'i2']), isTrue);
+      expect(schedule.isChecklistCompleteForDate(dayB, ['i1', 'i2']), isFalse);
+
+      final copied = schedule.copyWith();
+      copied.setChecklistItemChecked(dayA, 'i1', false);
+      expect(schedule.isChecklistItemChecked(dayA, 'i1'), isTrue);
+      expect(copied.isChecklistItemChecked(dayA, 'i1'), isFalse);
+
+      schedule.setAllChecklistItemsChecked(dayA, ['i1', 'i2'], false);
+      expect(schedule.checkedItemIdsByDate.containsKey('2026-12-22'), isFalse);
+    });
+
+    test('persists checkedItemIdsByDate through JSON backup export and import', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StorageService();
+      final dayA = DateTime(2026, 12, 22);
+      final dayB = DateTime(2026, 12, 23);
+
+      final sc = Schedule(
+        id: 'sc_backup_iso',
+        date: dayA,
+        title: '운동',
+        time: '19:00',
+        situationName: '운동',
+        checkedItemIdsByDate: {
+          Schedule.dateKey(dayA): ['g1', 'g2'],
+          Schedule.dateKey(dayB): ['g1'],
+        },
+      );
+      await storage.saveSchedules([sc]);
+      final backupJson = await storage.exportBackupJson();
+      await storage.resetAllData();
+
+      expect(await storage.importBackupJson(backupJson), isTrue);
+      final loaded = (await storage.loadSchedules()).single;
+      expect(loaded.checkedItemIdsForDate(dayA), {'g1', 'g2'});
+      expect(loaded.checkedItemIdsForDate(dayB), {'g1'});
+    });
+  });
 }

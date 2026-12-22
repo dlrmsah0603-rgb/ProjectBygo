@@ -411,5 +411,35 @@ void main() {
       expect(imported.time, '13:00');
       expect(imported.endTime, '15:15');
     });
+
+    test('preserves local checkedItemIdsByDate when merging remote Google event update', () {
+      final existingLocal = Schedule(
+        id: 'sc_local',
+        date: DateTime(2026, 12, 22),
+        title: '기존 제목',
+        time: '09:00',
+        situationName: '출근',
+        checkedItemIdsByDate: {
+          '2026-12-22': ['w1', 'w2'],
+        },
+      );
+      final remoteEvent = cal.Event(
+        id: 'gcal_remote_1',
+        summary: '수정된 제목',
+        start: cal.EventDateTime(dateTime: DateTime(2026, 12, 22, 10, 0)),
+        end: cal.EventDateTime(dateTime: DateTime(2026, 12, 22, 11, 30)),
+      );
+
+      final merged = service.googleEventToScheduleForTest(
+        remoteEvent,
+        existingLocal: existingLocal,
+      );
+      expect(merged.title, '수정된 제목');
+      expect(merged.time, '10:00');
+      expect(merged.endTime, '11:30');
+      expect(merged.checkedItemIdsByDate, {
+        '2026-12-22': ['w1', 'w2'],
+      });
+    });
   });
 }

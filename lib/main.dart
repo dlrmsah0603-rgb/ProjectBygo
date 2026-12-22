@@ -864,10 +864,12 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       }
     }
 
+    final allItemIds = situation.items.map((e) => e.id).toList();
     setState(() {
       if (existingRecord != null) {
         existingRecord.time = currentTimeStr;
         existingRecord.title = recordTitle;
+        existingRecord.setAllChecklistItemsChecked(today, allItemIds, true);
         existingRecord.markUpdated();
       } else {
         _schedules.add(
@@ -879,6 +881,11 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
             tag: situation.tag,
             situationName: situation.name,
             isAutoRecord: true,
+            checkedItemIdsByDate: allItemIds.isEmpty
+                ? null
+                : <String, List<String>>{
+                    Schedule.dateKey(today): allItemIds,
+                  },
             lastEditedTime: now,
           ),
         );

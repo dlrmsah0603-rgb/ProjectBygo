@@ -884,6 +884,7 @@ class GoogleSyncService {
       repeatCount: existingLocal?.repeatCount,
       repeatMonthEnd: existingLocal?.repeatMonthEnd ?? false,
       excludedDates: existingLocal?.excludedDates ?? const [],
+      checkedItemIdsByDate: existingLocal?.checkedItemIdsByDate,
       googleEventId: event.id,
       lastEditedTime: event.updated?.toLocal() ?? DateTime.now(),
     );

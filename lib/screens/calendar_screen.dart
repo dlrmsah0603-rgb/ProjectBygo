@@ -200,11 +200,6 @@ class _CalendarScreenState extends State<CalendarScreen>
     widget.onSchedulesChanged(widget.schedules);
   }
 
-  void _notifySituations() {
-    setState(() {});
-    widget.onSituationsChanged(widget.situations);
-  }
-
   Future<void> _triggerCalendarSync() async {
     if (widget.onSyncGoogleCalendar != null) {
       widget.onSyncGoogleCalendar!();
@@ -974,12 +969,17 @@ class _CalendarScreenState extends State<CalendarScreen>
                     }
 
                     if (!existing.isRepeating) {
+                      final situationChanged =
+                          existing.situationName != selectedSituationName;
                       existing.date = startDate;
                       existing.title = title;
                       existing.time = effectiveTime;
                       existing.endTime = effectiveEndTime;
                       existing.tags = List<String>.from(selectedTags);
                       existing.situationName = selectedSituationName;
+                      if (situationChanged) {
+                        existing.checkedItemIdsByDate.clear();
+                      }
                       existing.repeatType = repeatType;
                       existing.repeatInterval = parsedInterval;
                       existing.repeatWeekdays = finalWeekdays;
@@ -1030,6 +1030,15 @@ class _CalendarScreenState extends State<CalendarScreen>
                         existing.excludedDates.add(key);
                         existing.markUpdated();
                       }
+                      final detachedChecked =
+                          selectedSituationName == existing.situationName &&
+                                  existing.checkedItemIdsByDate.containsKey(key)
+                              ? <String, List<String>>{
+                                  key: List<String>.from(
+                                    existing.checkedItemIdsByDate[key]!,
+                                  ),
+                                }
+                              : null;
                       final single = Schedule(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
                         date: _selectedDay,
@@ -1041,11 +1050,13 @@ class _CalendarScreenState extends State<CalendarScreen>
                         repeatType: ScheduleRepeatType.none,
                         prepMinutesBefore: effectivePrep,
                         isAllDay: isAllDay,
+                        checkedItemIdsByDate: detachedChecked,
                         lastEditedTime: DateTime.now(),
                       );
                       widget.schedules.add(single);
                       widget.onScheduleSavedOrUpdated?.call(single);
                     } else if (editScope == 'this_and_following') {
+                      final selectedKey = Schedule.dateKey(_selectedDay);
                       final dayBefore = DateTime(
                         _selectedDay.year,
                         _selectedDay.month,
@@ -1055,6 +1066,15 @@ class _CalendarScreenState extends State<CalendarScreen>
                       existing.repeatCount = null;
                       existing.markUpdated();
 
+                      final splitChecked =
+                          selectedSituationName == existing.situationName
+                              ? <String, List<String>>{
+                                  for (final entry
+                                      in existing.checkedItemIdsByDate.entries)
+                                    if (entry.key.compareTo(selectedKey) >= 0)
+                                      entry.key: List<String>.from(entry.value),
+                                }
+                              : null;
                       final split = Schedule(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
                         date: _selectedDay,
@@ -1070,17 +1090,23 @@ class _CalendarScreenState extends State<CalendarScreen>
                         repeatCount: parsedCount,
                         prepMinutesBefore: effectivePrep,
                         isAllDay: isAllDay,
+                        checkedItemIdsByDate: splitChecked,
                         lastEditedTime: DateTime.now(),
                       );
                       widget.schedules.add(split);
                       widget.onScheduleSavedOrUpdated?.call(split);
                     } else {
+                      final situationChanged =
+                          existing.situationName != selectedSituationName;
                       existing.date = startDate;
                       existing.title = title;
                       existing.time = effectiveTime;
                       existing.endTime = effectiveEndTime;
                       existing.tags = List<String>.from(selectedTags);
                       existing.situationName = selectedSituationName;
+                      if (situationChanged) {
+                        existing.checkedItemIdsByDate.clear();
+                      }
                       existing.repeatType = repeatType;
                       existing.repeatInterval = parsedInterval;
                       existing.repeatWeekdays = finalWeekdays;
@@ -1105,7 +1131,11 @@ class _CalendarScreenState extends State<CalendarScreen>
     );
   }
 
-  void _showLinkedChecklistSheet(Schedule schedule, Situation situation) {
+  void _showLinkedChecklistSheet(
+    Schedule schedule,
+    Situation situation,
+    DateTime targetDate,
+  ) {
     HapticFeedback.selectionClick();
     showModalBottomSheet<void>(
       context: context,
@@ -1114,15 +1144,19 @@ class _CalendarScreenState extends State<CalendarScreen>
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
-            final total = situation.items.length;
-            final checked = situation.checkedCount;
-            final progress = situation.progress;
-            final isComplete = situation.isAllChecked;
+            final validItemIds = situation.items.map((e) => e.id).toList();
+            final total = validItemIds.length;
+            final checked =
+                schedule.checkedCountForDate(targetDate, validItemIds);
+            final progress =
+                schedule.checklistProgressForDate(targetDate, validItemIds);
+            final isComplete =
+                schedule.isChecklistCompleteForDate(targetDate, validItemIds);
             final activeColor = isComplete ? Colors.green : situation.color;
 
             void refreshBoth() {
               setSheetState(() {});
-              _notifySituations();
+              _notifySchedules();
             }
 
             return DraggableScrollableSheet(
@@ -1152,7 +1186,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${schedule.title} (${schedule.time})',
+                                  '${schedule.title} (${schedule.timeDisplayText})',
                                   style: const TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.bold,
@@ -1184,9 +1218,11 @@ class _CalendarScreenState extends State<CalendarScreen>
                                 } else {
                                   HapticFeedback.lightImpact();
                                 }
-                                for (final item in situation.items) {
-                                  item.isChecked = nextState;
-                                }
+                                schedule.setAllChecklistItemsChecked(
+                                  targetDate,
+                                  validItemIds,
+                                  nextState,
+                                );
                                 refreshBoth();
                               },
                               icon: Icon(
@@ -1225,42 +1261,40 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   '등록된 체크리스트 항목이 없습니다. [상황·체크리스트] 탭에서 추가해 보세요.',
                                 ),
                               )
-                            : ReorderableListView.builder(
-                                scrollController: scrollController,
+                            : ListView.builder(
+                                controller: scrollController,
                                 itemCount: situation.items.length,
-                                onReorderStart: (_) =>
-                                    HapticFeedback.selectionClick(),
-                                onReorderItem: (oldIndex, newIndex) {
-                                  HapticFeedback.mediumImpact();
-                                  if (newIndex > oldIndex) newIndex -= 1;
-                                  final moved =
-                                      situation.items.removeAt(oldIndex);
-                                  situation.items.insert(newIndex, moved);
-                                  refreshBoth();
-                                },
                                 itemBuilder: (context, idx) {
                                   final item = situation.items[idx];
+                                  final isItemChecked = schedule
+                                      .isChecklistItemChecked(
+                                          targetDate, item.id);
                                   return CheckboxListTile(
-                                    key: ValueKey('sheet_${item.id}'),
-                                    value: item.isChecked,
+                                    key: ValueKey(
+                                        'sheet_${schedule.id}_${Schedule.dateKey(targetDate)}_${item.id}'),
+                                    value: isItemChecked,
                                     activeColor: activeColor,
                                     controlAffinity:
                                         ListTileControlAffinity.leading,
                                     title: Text(
                                       item.name,
                                       style: TextStyle(
-                                        decoration: item.isChecked
+                                        decoration: isItemChecked
                                             ? TextDecoration.lineThrough
                                             : null,
-                                        color: item.isChecked
+                                        color: isItemChecked
                                             ? Colors.grey
                                             : null,
                                       ),
                                     ),
-                                    secondary: const Icon(Icons.drag_handle),
                                     onChanged: (val) {
-                                      item.isChecked = val ?? false;
-                                      if (situation.isAllChecked) {
+                                      schedule.setChecklistItemChecked(
+                                        targetDate,
+                                        item.id,
+                                        val ?? false,
+                                      );
+                                      if (schedule.isChecklistCompleteForDate(
+                                          targetDate, validItemIds)) {
                                         HapticFeedback.heavyImpact();
                                       } else {
                                         HapticFeedback.lightImpact();
@@ -1558,7 +1592,7 @@ class _CalendarScreenState extends State<CalendarScreen>
     final daySchedules = _getSchedulesForDay(_selectedDay);
     final dayTodos = _getTodosForDay(_selectedDay);
     final allTags = _allTags;
-    final isShowingAll = _selectedTags.isEmpty && _showTodosInCalendar;
+    final isAllSchedulesSelected = _selectedTags.isEmpty;
 
     return ValueListenableBuilder<bool>(
       valueListenable: SettingsScreen.googleCalendarSyncNotifier,
@@ -1571,8 +1605,20 @@ class _CalendarScreenState extends State<CalendarScreen>
           body: LayoutBuilder(
             builder: (context, constraints) {
               final maxH = constraints.maxHeight;
+              final hTwo = _targetHeightForStage(
+                  _CalendarHeightStage.twoWeeks, maxH);
+              final hMon =
+                  _targetHeightForStage(_CalendarHeightStage.month, maxH);
               final calendarHeight = _dragHeightOverride ??
                   _targetHeightForStage(_heightStage, maxH);
+              final twoWeeksThreshold = (hTwo + hMon) / 2;
+              final effectiveCalendarFormat = _dragHeightOverride != null
+                  ? (_dragHeightOverride! < twoWeeksThreshold
+                      ? CalendarFormat.twoWeeks
+                      : CalendarFormat.month)
+                  : (_heightStage == _CalendarHeightStage.twoWeeks
+                      ? CalendarFormat.twoWeeks
+                      : CalendarFormat.month);
 
               return Column(
                 children: [
@@ -1612,22 +1658,6 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   child: Row(
                                     children: [
                                       FilterChip(
-                                        label: const Text('전체'),
-                                        selected: isShowingAll,
-                                        onSelected: (_) {
-                                          HapticFeedback.selectionClick();
-                                          setState(() {
-                                            _selectedTags.clear();
-                                            _showTodosInCalendar = true;
-                                          });
-                                          _storage.saveCalendarSelectedTags(
-                                            const [],
-                                          );
-                                          _storage.saveCalendarShowTodos(true);
-                                        },
-                                      ),
-                                      const SizedBox(width: 6),
-                                      FilterChip(
                                         avatar: const Icon(
                                           Icons.task_alt,
                                           size: 16,
@@ -1641,6 +1671,28 @@ class _CalendarScreenState extends State<CalendarScreen>
                                             _showTodosInCalendar = sel;
                                           });
                                           _storage.saveCalendarShowTodos(sel);
+                                        },
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6),
+                                        child: Container(
+                                          width: 1,
+                                          height: 20,
+                                          color: scheme.outlineVariant,
+                                        ),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('전체'),
+                                        selected: isAllSchedulesSelected,
+                                        onSelected: (_) {
+                                          HapticFeedback.selectionClick();
+                                          setState(() {
+                                            _selectedTags.clear();
+                                          });
+                                          _storage.saveCalendarSelectedTags(
+                                            const [],
+                                          );
                                         },
                                       ),
                                       const SizedBox(width: 6),
@@ -1765,10 +1817,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                         firstDay: DateTime.utc(2020, 1, 1),
                         lastDay: DateTime.utc(2035, 12, 31),
                         focusedDay: _focusedDay,
-                        calendarFormat:
-                            _heightStage == _CalendarHeightStage.twoWeeks
-                                ? CalendarFormat.twoWeeks
-                                : CalendarFormat.month,
+                        calendarFormat: effectiveCalendarFormat,
                         selectedDayPredicate: (day) =>
                             isSameDay(_selectedDay, day),
                         shouldFillViewport: true,
@@ -1909,9 +1958,24 @@ class _CalendarScreenState extends State<CalendarScreen>
                                           _findSituationForSchedule(sc);
                                       final color = linkedSituation?.color ??
                                           scheme.primary;
+                                      final validItemIds = linkedSituation
+                                              ?.items
+                                              .map((e) => e.id)
+                                              .toList() ??
+                                          const <String>[];
+                                      final checkedCount =
+                                          linkedSituation != null
+                                              ? sc.checkedCountForDate(
+                                                  _selectedDay, validItemIds)
+                                              : 0;
+                                      final progress = linkedSituation != null
+                                          ? sc.checklistProgressForDate(
+                                              _selectedDay, validItemIds)
+                                          : 0.0;
                                       final isComplete =
-                                          linkedSituation?.isAllChecked ??
-                                              false;
+                                          linkedSituation != null &&
+                                              sc.isChecklistCompleteForDate(
+                                                  _selectedDay, validItemIds);
 
                                       return Dismissible(
                                         key: ValueKey(
@@ -1968,7 +2032,10 @@ class _CalendarScreenState extends State<CalendarScreen>
                                             onTap: () {
                                               if (linkedSituation != null) {
                                                 _showLinkedChecklistSheet(
-                                                    sc, linkedSituation);
+                                                  sc,
+                                                  linkedSituation,
+                                                  _selectedDay,
+                                                );
                                               } else {
                                                 _showScheduleDialog(
                                                     existing: sc);
@@ -2084,9 +2151,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                                                   .circular(4),
                                                           child:
                                                               LinearProgressIndicator(
-                                                            value:
-                                                                linkedSituation
-                                                                    .progress,
+                                                            value: progress,
                                                             minHeight: 6,
                                                             backgroundColor: Colors
                                                                 .grey
@@ -2106,7 +2171,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                                       Text(
                                                         isComplete
                                                             ? '준비 완료 🎉'
-                                                            : '${linkedSituation.name} ${linkedSituation.checkedCount}/${linkedSituation.items.length}',
+                                                            : '${linkedSituation.name} $checkedCount/${validItemIds.length}',
                                                         style: TextStyle(
                                                           fontSize: 11,
                                                           fontWeight:
@@ -2139,6 +2204,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                                         _showLinkedChecklistSheet(
                                                       sc,
                                                       linkedSituation,
+                                                      _selectedDay,
                                                     ),
                                                   ),
                                                 IconButton(

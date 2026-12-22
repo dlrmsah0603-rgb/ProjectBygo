@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:projectbygo/models/schedule_model.dart';
+import 'package:projectbygo/models/situation_model.dart';
 import 'package:projectbygo/models/todo_model.dart';
 import 'package:projectbygo/screens/calendar_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -281,16 +282,28 @@ void main() {
     expect(find.text('업무 미팅'), findsWidgets);
     expect(find.text('태그 없는 일정'), findsNothing);
 
-    // Toggle 할 일 off -> todo hidden
+    // Toggle 할 일 off -> todo hidden, while 전체 chip remains selected (all schedules still shown)
     await tester.tap(find.widgetWithText(FilterChip, '할 일'));
     await tester.pumpAndSettle();
     expect(find.text('장보기'), findsNothing);
+    expect(find.text('업무 미팅'), findsWidgets);
 
-    // Tap 전체 -> restores all schedules and todos
+    // Tap 전체 -> restores all schedules (할 일 remains independent)
     await tester.tap(find.widgetWithText(FilterChip, '전체'));
     await tester.pumpAndSettle();
     expect(find.text('업무 미팅'), findsWidgets);
     expect(find.text('태그 없는 일정'), findsWidgets);
+    expect(find.text('장보기'), findsNothing);
+
+    // Unchecking 할 일 when no tags are selected keeps 전체 chip visually selected
+    final allChipAfter = tester.widget<FilterChip>(
+      find.widgetWithText(FilterChip, '전체'),
+    );
+    expect(allChipAfter.selected, isTrue);
+
+    // Toggle 할 일 back on -> todo visible again
+    await tester.tap(find.widgetWithText(FilterChip, '할 일'));
+    await tester.pumpAndSettle();
     expect(find.text('장보기'), findsWidgets);
   });
 
@@ -373,5 +386,111 @@ void main() {
     expect(find.text('업무 미팅'), findsWidgets);
     expect(find.text('태그 없는 일정'), findsNothing);
     expect(find.text('장보기'), findsNothing);
+  });
+
+  testWidgets(
+      'Checklist progress is isolated per schedule and date without mutating Situation original',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final tomorrow = today.add(const Duration(days: 1));
+    final situation = Situation(
+      id: 'sit_work',
+      name: '출근',
+      iconCodePoint: Icons.work.codePoint,
+      colorValue: Colors.blue.toARGB32(),
+      items: [
+        ChecklistItem(id: 'w1', name: '사원증'),
+        ChecklistItem(id: 'w2', name: '지갑'),
+      ],
+    );
+    final scheduleA = Schedule(
+      id: 'sc_a',
+      date: today,
+      title: '일정 A',
+      time: '09:00',
+      situationName: '출근',
+      repeatType: ScheduleRepeatType.daily,
+    );
+    final scheduleB = Schedule(
+      id: 'sc_b',
+      date: today,
+      title: '일정 B',
+      time: '14:00',
+      situationName: '출근',
+    );
+
+    int schedulesChangedCalls = 0;
+    int situationsChangedCalls = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+          useMaterial3: true,
+        ),
+        home: CalendarScreen(
+          schedules: [scheduleA, scheduleB],
+          situations: [situation],
+          showTips: false,
+          onSchedulesChanged: (_) => schedulesChangedCalls++,
+          onSituationsChanged: (_) => situationsChangedCalls++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Initially both schedules show 0/2
+    expect(find.text('출근 0/2'), findsNWidgets(2));
+
+    // Open checklist sheet for 일정 A
+    await tester.tap(find.widgetWithText(ListTile, '일정 A'));
+    await tester.pumpAndSettle();
+
+    // Check 사원증 inside bottom sheet
+    await tester.tap(find.widgetWithText(CheckboxListTile, '사원증'));
+    await tester.pumpAndSettle();
+
+    // Close bottom sheet
+    await tester.tapAt(const Offset(100, 100));
+    await tester.pumpAndSettle();
+
+    expect(situation.items.every((i) => !i.isChecked), isTrue);
+    expect(situationsChangedCalls, 0);
+    expect(schedulesChangedCalls, 1);
+    expect(find.text('출근 1/2'), findsOneWidget);
+    expect(find.text('출근 0/2'), findsOneWidget);
+
+    // Complete 일정 A via 전체 체크
+    await tester.tap(find.widgetWithText(ListTile, '일정 A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('전체 체크'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(100, 100));
+    await tester.pumpAndSettle();
+
+    expect(situation.items.every((i) => !i.isChecked), isTrue);
+    expect(situationsChangedCalls, 0);
+    expect(find.text('준비 완료 🎉'), findsOneWidget);
+    expect(find.text('출근 0/2'), findsOneWidget);
+
+    // If tomorrow is in the same month, verify repeating 일정 A is 0/2 on tomorrow
+    if (tomorrow.month == today.month) {
+      final tomorrowFinder = find.byKey(
+        ValueKey(
+          'calendar_day_text_${tomorrow.year}_${tomorrow.month}_${tomorrow.day}',
+        ),
+      );
+      await tester.tap(tomorrowFinder);
+      await tester.pumpAndSettle();
+
+      expect(find.text('출근 0/2'), findsOneWidget);
+      expect(find.text('준비 완료 🎉'), findsNothing);
+    }
   });
 }

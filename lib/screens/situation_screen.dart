@@ -144,6 +144,7 @@ class _SituationScreenState extends State<SituationScreen> {
         _updateExistingCompletedRecord(
           situation: situation,
           existingRecord: latestRecord,
+          today: today,
           currentTimeStr: currentTimeStr,
           recordTitle: recordTitle,
         );
@@ -258,12 +259,18 @@ class _SituationScreenState extends State<SituationScreen> {
   void _updateExistingCompletedRecord({
     required Situation situation,
     required Schedule existingRecord,
+    required DateTime today,
     required String currentTimeStr,
     required String recordTitle,
   }) {
     setState(() {
       existingRecord.time = currentTimeStr;
       existingRecord.title = recordTitle;
+      existingRecord.setAllChecklistItemsChecked(
+        today,
+        situation.items.map((e) => e.id),
+        true,
+      );
       existingRecord.markUpdated();
     });
     widget.onSchedulesChanged!(widget.schedules);
@@ -295,6 +302,12 @@ class _SituationScreenState extends State<SituationScreen> {
       tags: <String>[situation.name],
       situationName: situation.name,
       isAutoRecord: true,
+      checkedItemIdsByDate: situation.items.isEmpty
+          ? null
+          : <String, List<String>>{
+              Schedule.dateKey(today):
+                  situation.items.map((e) => e.id).toList(),
+            },
       lastEditedTime: now,
     );
 

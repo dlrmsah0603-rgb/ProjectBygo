@@ -48,6 +48,7 @@ class Schedule {
   int? prepMinutesBefore; // 사전 준비시간(분)
   bool isAllDay; // 종일 일정 여부
   bool isAutoRecord; // 체크리스트 100% 완료 시 자동 생성된 기록 일정 여부
+  Map<String, List<String>> checkedItemIdsByDate; // 날짜별('yyyy-MM-dd') 독립 체크 항목 ID 목록
 
   // --- 구글 캘린더 양방향 동기화 필드 ---
   String? googleEventId;
@@ -73,6 +74,7 @@ class Schedule {
     this.prepMinutesBefore,
     this.isAllDay = false,
     this.isAutoRecord = false,
+    Map<String, List<String>>? checkedItemIdsByDate,
     this.googleEventId,
     DateTime? lastEditedTime,
     this.isDeleted = false,
@@ -88,6 +90,7 @@ class Schedule {
         excludedDates = excludedDates != null
             ? List<String>.from(excludedDates)
             : <String>[],
+        checkedItemIdsByDate = _cloneCheckedMap(checkedItemIdsByDate),
         lastEditedTime = lastEditedTime ?? DateTime.now() {
     // 하위 호환: 요일 리스트만 넘어오고 repeatType이 none인 경우 weekly로 자동 보정
     if (repeatType == ScheduleRepeatType.none &&
@@ -114,6 +117,85 @@ class Schedule {
 
   bool get isRepeating =>
       repeatType != ScheduleRepeatType.none || repeatWeekdays.isNotEmpty;
+
+  static Map<String, List<String>> _cloneCheckedMap(
+    Map<String, List<String>>? source,
+  ) {
+    if (source == null || source.isEmpty) {
+      return <String, List<String>>{};
+    }
+    return <String, List<String>>{
+      for (final entry in source.entries)
+        entry.key: List<String>.from(entry.value),
+    };
+  }
+
+  Set<String> checkedItemIdsForDate(DateTime day) {
+    final list = checkedItemIdsByDate[dateKey(day)];
+    if (list == null || list.isEmpty) return <String>{};
+    return list.toSet();
+  }
+
+  bool isChecklistItemChecked(DateTime day, String itemId) {
+    return checkedItemIdsForDate(day).contains(itemId);
+  }
+
+  void setChecklistItemChecked(DateTime day, String itemId, bool checked) {
+    final key = dateKey(day);
+    final nextSet = checkedItemIdsForDate(day);
+    if (checked) {
+      nextSet.add(itemId);
+    } else {
+      nextSet.remove(itemId);
+    }
+    if (nextSet.isEmpty) {
+      checkedItemIdsByDate.remove(key);
+    } else {
+      checkedItemIdsByDate[key] = nextSet.toList();
+    }
+  }
+
+  void setAllChecklistItemsChecked(
+    DateTime day,
+    Iterable<String> itemIds,
+    bool checked,
+  ) {
+    final key = dateKey(day);
+    if (!checked) {
+      checkedItemIdsByDate.remove(key);
+      return;
+    }
+    final unique = itemIds.toSet().toList();
+    if (unique.isEmpty) {
+      checkedItemIdsByDate.remove(key);
+    } else {
+      checkedItemIdsByDate[key] = unique;
+    }
+  }
+
+  int checkedCountForDate(DateTime day, Iterable<String> validItemIds) {
+    final validSet = validItemIds.toSet();
+    if (validSet.isEmpty) return 0;
+    return checkedItemIdsForDate(day).where(validSet.contains).length;
+  }
+
+  double checklistProgressForDate(
+    DateTime day,
+    Iterable<String> validItemIds,
+  ) {
+    final validSet = validItemIds.toSet();
+    if (validSet.isEmpty) return 0.0;
+    return checkedCountForDate(day, validSet) / validSet.length;
+  }
+
+  bool isChecklistCompleteForDate(
+    DateTime day,
+    Iterable<String> validItemIds,
+  ) {
+    final validSet = validItemIds.toSet();
+    return validSet.isNotEmpty &&
+        checkedCountForDate(day, validSet) == validSet.length;
+  }
 
   bool get hasPrepTime =>
       !isAllDay && prepMinutesBefore != null && prepMinutesBefore! > 0;
@@ -166,6 +248,7 @@ class Schedule {
     bool clearPrepMinutesBefore = false,
     bool? isAllDay,
     bool? isAutoRecord,
+    Map<String, List<String>>? checkedItemIdsByDate,
     String? googleEventId,
     bool clearGoogleEventId = false,
     DateTime? lastEditedTime,
@@ -206,6 +289,8 @@ class Schedule {
           : (prepMinutesBefore ?? this.prepMinutesBefore),
       isAllDay: isAllDay ?? this.isAllDay,
       isAutoRecord: isAutoRecord ?? this.isAutoRecord,
+      checkedItemIdsByDate:
+          _cloneCheckedMap(checkedItemIdsByDate ?? this.checkedItemIdsByDate),
       googleEventId:
           clearGoogleEventId ? null : (googleEventId ?? this.googleEventId),
       lastEditedTime: lastEditedTime ?? DateTime.now(),
@@ -493,6 +578,7 @@ class Schedule {
         'prepMinutesBefore': prepMinutesBefore,
         'isAllDay': isAllDay,
         'isAutoRecord': isAutoRecord,
+        'checkedItemIdsByDate': checkedItemIdsByDate,
         'googleEventId': googleEventId,
         'lastEditedTime': lastEditedTime.toIso8601String(),
         'isDeleted': isDeleted,
@@ -538,6 +624,23 @@ class Schedule {
       parsedSitName = (json['tag'] as String).trim();
     }
 
+    final parsedCheckedMap = <String, List<String>>{};
+    final rawCheckedMap = json['checkedItemIdsByDate'];
+    if (rawCheckedMap is Map) {
+      rawCheckedMap.forEach((key, value) {
+        if (key is String && value is List) {
+          final ids = value
+              .whereType<String>()
+              .where((id) => id.isNotEmpty)
+              .toSet()
+              .toList();
+          if (ids.isNotEmpty) {
+            parsedCheckedMap[key] = ids;
+          }
+        }
+      });
+    }
+
     return Schedule(
       id: (json['id'] as String?) ??
           DateTime.now().microsecondsSinceEpoch.toString(),
@@ -563,6 +666,7 @@ class Schedule {
       prepMinutesBefore: (json['prepMinutesBefore'] as num?)?.toInt(),
       isAllDay: (json['isAllDay'] as bool?) ?? false,
       isAutoRecord: (json['isAutoRecord'] as bool?) ?? false,
+      checkedItemIdsByDate: parsedCheckedMap,
       googleEventId: json['googleEventId'] as String?,
       lastEditedTime: json['lastEditedTime'] != null
           ? (DateTime.tryParse(json['lastEditedTime'] as String) ??
