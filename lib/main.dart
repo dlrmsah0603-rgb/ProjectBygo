@@ -183,18 +183,23 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       _isLoaded = true;
     });
 
-    if (schedulesResult.hasError ||
-        situationsResult.hasError ||
-        todosResult.hasError) {
+    final failedResults = <StorageLoadResult<dynamic>>[
+      if (schedulesResult.hasError) schedulesResult,
+      if (situationsResult.hasError) situationsResult,
+      if (todosResult.hasError) todosResult,
+    ];
+    if (failedResults.isNotEmpty) {
+      final allBackedUp = failedResults.every((r) => r.rawBackupSaved);
+      final noticeText = allBackedUp
+          ? '일부 저장 데이터 형식이 손상되어 원본을 백업해 두었습니다. 필요한 경우 설정에서 백업을 복원해 주세요.'
+          : '일부 저장 데이터 형식이 손상되었으나 원본 백업 저장에 실패했습니다. 설정에서 기존 백업 파일 복원을 확인해 주세요.';
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _messengerKey.currentState?.showSnackBar(
-          const SnackBar(
-            content: Text(
-              '일부 저장 데이터 형식이 손상되어 원본을 백업해 두었습니다. 필요한 경우 설정에서 백업을 복원해 주세요.',
-            ),
+          SnackBar(
+            content: Text(noticeText),
             behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 5),
+            duration: const Duration(seconds: 5),
           ),
         );
       });

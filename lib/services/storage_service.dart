@@ -23,6 +23,8 @@ class StorageLoadResult<T> {
     this.errorMessage,
     this.rawBackupKey,
   });
+
+  bool get rawBackupSaved => rawBackupKey != null;
 }
 
 class StorageService {
@@ -54,17 +56,54 @@ class StorageService {
     String raw,
   ) async {
     final backupKey = '${key}_corrupted_backup';
+    final timestampKey = '${key}_corrupted_at';
     try {
-      await prefs.setString(backupKey, raw);
-      await prefs.setString(
-        '${key}_corrupted_at',
+      final rawSaved = await _setString(prefs, backupKey, raw);
+      if (!rawSaved) {
+        debugPrint(
+          '[StorageService] Failed to backup corrupted raw data for $key (setString returned false).',
+        );
+        return null;
+      }
+      final tsSaved = await _setString(
+        prefs,
+        timestampKey,
         DateTime.now().toIso8601String(),
       );
+      if (!tsSaved) {
+        debugPrint(
+          '[StorageService] Failed to save corrupted backup timestamp for $key (setString returned false).',
+        );
+        return null;
+      }
       return backupKey;
     } catch (e) {
       debugPrint('[StorageService] Failed to backup corrupted data for $key: $e');
       return null;
     }
+  }
+
+  String _formatCorruptedMessage({
+    required String label,
+    required String? backupKey,
+    int? skippedCount,
+    bool invalidStructure = false,
+  }) {
+    final backupSuffix =
+        backupKey != null ? '원본을 백업했습니다.' : '원본 백업에 실패했습니다.';
+    if (skippedCount != null) {
+      return backupKey != null
+          ? '$label $skippedCount건을 불러오지 못해 $backupSuffix'
+          : '$label $skippedCount건을 불러오지 못했으며 $backupSuffix';
+    }
+    if (invalidStructure) {
+      return backupKey != null
+          ? '$label 데이터 구조가 올바르지 않아 $backupSuffix'
+          : '$label 데이터 구조가 올바르지 않으며 $backupSuffix';
+    }
+    return backupKey != null
+        ? '$label 데이터 형식이 손상되어 $backupSuffix'
+        : '$label 데이터 형식이 손상되었으나 $backupSuffix';
   }
 
   Future<void> _restoreSnapshot(
@@ -132,7 +171,10 @@ class StorageService {
         return StorageLoadResult<Schedule>(
           items: const [],
           hasError: true,
-          errorMessage: '일정 데이터 형식이 손상되어 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '일정',
+            backupKey: backupKey,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -143,7 +185,11 @@ class StorageService {
         return StorageLoadResult<Schedule>(
           items: const [],
           hasError: true,
-          errorMessage: '일정 데이터 구조가 올바르지 않아 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '일정',
+            backupKey: backupKey,
+            invalidStructure: true,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -168,7 +214,11 @@ class StorageService {
           items: items,
           hasError: true,
           skippedItemCount: skipped,
-          errorMessage: '일정 $skipped건을 불러오지 못해 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '일정',
+            backupKey: backupKey,
+            skippedCount: skipped,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -217,7 +267,10 @@ class StorageService {
         return StorageLoadResult<Situation>(
           items: _defaultSituations(),
           hasError: true,
-          errorMessage: '상황 데이터 형식이 손상되어 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '상황',
+            backupKey: backupKey,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -228,7 +281,11 @@ class StorageService {
         return StorageLoadResult<Situation>(
           items: _defaultSituations(),
           hasError: true,
-          errorMessage: '상황 데이터 구조가 올바르지 않아 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '상황',
+            backupKey: backupKey,
+            invalidStructure: true,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -253,7 +310,11 @@ class StorageService {
           items: items.isNotEmpty ? items : _defaultSituations(),
           hasError: true,
           skippedItemCount: skipped,
-          errorMessage: '상황 $skipped건을 불러오지 못해 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '상황',
+            backupKey: backupKey,
+            skippedCount: skipped,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -333,7 +394,10 @@ class StorageService {
         return StorageLoadResult<TodoItem>(
           items: const [],
           hasError: true,
-          errorMessage: '할 일 데이터 형식이 손상되어 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '할 일',
+            backupKey: backupKey,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -344,7 +408,11 @@ class StorageService {
         return StorageLoadResult<TodoItem>(
           items: const [],
           hasError: true,
-          errorMessage: '할 일 데이터 구조가 올바르지 않아 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '할 일',
+            backupKey: backupKey,
+            invalidStructure: true,
+          ),
           rawBackupKey: backupKey,
         );
       }
@@ -369,7 +437,11 @@ class StorageService {
           items: items,
           hasError: true,
           skippedItemCount: skipped,
-          errorMessage: '할 일 $skipped건을 불러오지 못해 원본을 백업했습니다.',
+          errorMessage: _formatCorruptedMessage(
+            label: '할 일',
+            backupKey: backupKey,
+            skippedCount: skipped,
+          ),
           rawBackupKey: backupKey,
         );
       }

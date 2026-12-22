@@ -72,7 +72,72 @@ void main() {
       expect(result.skippedItemCount, 1);
       expect(result.items, hasLength(1));
       expect(result.items.first.id, 's_valid');
+      expect(result.rawBackupSaved, isTrue);
       expect(prefs.getString('schedules_corrupted_backup'), mixedRaw);
+    });
+
+    test('returns null rawBackupKey when corrupted raw setString returns false', () async {
+      const brokenRaw = '{corrupt-raw';
+      SharedPreferences.setMockInitialValues({'schedules': brokenRaw});
+      final storage = StorageService(
+        writeStringOverride: (prefs, key, value) {
+          if (key == 'schedules_corrupted_backup') {
+            return Future<bool>.value(false);
+          }
+          return prefs.setString(key, value);
+        },
+      );
+
+      final result = await storage.loadSchedulesWithStatus();
+      final prefs = await SharedPreferences.getInstance();
+
+      expect(result.hasError, isTrue);
+      expect(result.rawBackupKey, isNull);
+      expect(result.rawBackupSaved, isFalse);
+      expect(result.errorMessage, contains('원본 백업에 실패'));
+      expect(prefs.getString('schedules_corrupted_backup'), isNull);
+      expect(prefs.getString('schedules_corrupted_at'), isNull);
+    });
+
+    test('returns null rawBackupKey when corrupted timestamp setString returns false', () async {
+      const brokenRaw = '{"unexpected":"object"}';
+      SharedPreferences.setMockInitialValues({'todos': brokenRaw});
+      final storage = StorageService(
+        writeStringOverride: (prefs, key, value) {
+          if (key == 'todos_corrupted_at') {
+            return Future<bool>.value(false);
+          }
+          return prefs.setString(key, value);
+        },
+      );
+
+      final result = await storage.loadTodosWithStatus();
+
+      expect(result.hasError, isTrue);
+      expect(result.rawBackupKey, isNull);
+      expect(result.rawBackupSaved, isFalse);
+      expect(result.errorMessage, contains('원본 백업에 실패'));
+    });
+
+    test('returns defaults and rawBackupSaved=false when situations backup write fails', () async {
+      const brokenRaw = '[broken';
+      SharedPreferences.setMockInitialValues({'situations': brokenRaw});
+      final storage = StorageService(
+        writeStringOverride: (prefs, key, value) {
+          if (key == 'situations_corrupted_backup') {
+            return Future<bool>.value(false);
+          }
+          return prefs.setString(key, value);
+        },
+      );
+
+      final result = await storage.loadSituationsWithStatus();
+
+      expect(result.hasError, isTrue);
+      expect(result.items, isNotEmpty);
+      expect(result.rawBackupKey, isNull);
+      expect(result.rawBackupSaved, isFalse);
+      expect(result.errorMessage, contains('원본 백업에 실패'));
     });
   });
 
