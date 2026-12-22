@@ -33,6 +33,7 @@ class Schedule {
   DateTime date; // 단일 일정 날짜 또는 반복 일정 시작일
   String title;
   String time; // "HH:mm" 형식 (예: "09:00")
+  String? endTime; // 종료 시각 "HH:mm" 형식 (선택)
   List<String> tags; // 다중 태그 목록
   String? situationName; // 연결된 단일 외출 상황 이름
 
@@ -58,6 +59,7 @@ class Schedule {
     required this.date,
     required this.title,
     required this.time,
+    this.endTime,
     List<String>? tags,
     String? tag,
     this.situationName,
@@ -116,6 +118,12 @@ class Schedule {
   bool get hasPrepTime =>
       !isAllDay && prepMinutesBefore != null && prepMinutesBefore! > 0;
 
+  bool get hasEndTime =>
+      !isAllDay && endTime != null && endTime!.trim().isNotEmpty;
+
+  String get timeDisplayText =>
+      isAllDay ? '종일' : (hasEndTime ? '$time ~ $endTime' : time);
+
   void markUpdated() {
     lastEditedTime = DateTime.now();
   }
@@ -138,6 +146,8 @@ class Schedule {
     DateTime? date,
     String? title,
     String? time,
+    String? endTime,
+    bool clearEndTime = false,
     List<String>? tags,
     String? tag,
     String? situationName,
@@ -175,6 +185,7 @@ class Schedule {
       date: date ?? this.date,
       title: title ?? this.title,
       time: time ?? this.time,
+      endTime: clearEndTime ? null : (endTime ?? this.endTime),
       tags: nextTags,
       situationName:
           clearSituationName ? null : (situationName ?? this.situationName),
@@ -211,6 +222,25 @@ class Schedule {
   }
 
   DateTime scheduledDateTimeOn(DateTime day) => scheduleDateTimeForDay(day);
+
+  /// 특정 날짜(day)에 이 일정의 종료 시각(DateTime) 반환 (자정 넘김 보정 포함)
+  DateTime? endDateTimeForDay(DateTime day) {
+    if (!hasEndTime) return null;
+    final parts = endTime!.trim().split(':');
+    if (parts.length < 2) return null;
+    final hour = int.tryParse(parts[0]);
+    final minute = int.tryParse(parts[1]);
+    if (hour == null || minute == null) return null;
+    final startDt = scheduleDateTimeForDay(day);
+    final candidate = DateTime(day.year, day.month, day.day, hour, minute);
+    if (candidate.isBefore(startDt)) {
+      return candidate.add(const Duration(days: 1));
+    }
+    if (candidate.isAtSameMomentAs(startDt)) {
+      return startDt.add(const Duration(hours: 1));
+    }
+    return candidate;
+  }
 
   /// 특정 날짜(day)의 준비 시작 시각(DateTime) 반환
   DateTime? prepDateTimeForDay(DateTime day) {
@@ -449,6 +479,7 @@ class Schedule {
         'title': title,
         'name': title,
         'time': time,
+        'endTime': endTime,
         'tags': tags,
         'tag': tag,
         'situationName': situationName,
@@ -515,6 +546,7 @@ class Schedule {
           : DateTime.now(),
       title: (json['title'] as String?) ?? (json['name'] as String?) ?? '',
       time: (json['time'] as String?) ?? '09:00',
+      endTime: json['endTime'] as String?,
       tags: parsedTags,
       situationName: parsedSitName,
       repeatType: parsedRepeatType,

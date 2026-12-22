@@ -82,6 +82,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   Set<String> _resetExecutedKeys = <String>{};
   final Set<String> _autoFocusedWindowKeys = <String>{};
   Timer? _lifecycleTimer;
+  DateTime? _lastBackPressedAt;
 
   @override
   void initState() {
@@ -1156,7 +1157,29 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
               body: Center(child: CircularProgressIndicator()),
             )
           : Builder(
-              builder: (innerContext) => Scaffold(
+              builder: (innerContext) => PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, result) {
+                  if (didPop) return;
+                  final now = DateTime.now();
+                  if (_lastBackPressedAt != null &&
+                      now.difference(_lastBackPressedAt!) <
+                          const Duration(seconds: 2)) {
+                    SystemNavigator.pop();
+                    return;
+                  }
+                  _lastBackPressedAt = now;
+                  HapticFeedback.lightImpact();
+                  _messengerKey.currentState?.clearSnackBars();
+                  _messengerKey.currentState?.showSnackBar(
+                    const SnackBar(
+                      content: Text('뒤로 버튼을 한 번 더 누르면 종료됩니다.'),
+                      behavior: SnackBarBehavior.floating,
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                },
+                child: Scaffold(
                 appBar: AppBar(
                   title: const Text(
                     'Bygo',
@@ -1387,6 +1410,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
+              ),
               ),
             ),
     );

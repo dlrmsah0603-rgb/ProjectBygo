@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:googleapis/calendar/v3.dart' as cal;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:projectbygo/models/schedule_model.dart';
@@ -337,6 +338,78 @@ void main() {
         service.scheduleToRRuleForTest(parsed),
         'RRULE:FREQ=MONTHLY;BYMONTHDAY=-1',
       );
+    });
+  });
+
+  group('GoogleSyncService endTime mapping', () {
+    test('round-trips explicit endTime, overnight endTime, and omits when unset', () {
+      final explicit = Schedule(
+        id: 's_end',
+        date: DateTime(2026, 12, 22),
+        title: '회의',
+        time: '14:00',
+        endTime: '16:30',
+      );
+      final explicitEvent = service.scheduleToGoogleEventForTest(
+        explicit,
+        const [],
+        timeZone: 'Asia/Seoul',
+      );
+      expect(explicitEvent.start?.dateTime, DateTime(2026, 12, 22, 14, 0));
+      expect(explicitEvent.end?.dateTime, DateTime(2026, 12, 22, 16, 30));
+      expect(explicitEvent.extendedProperties?.private?['hasEndTime'], 'true');
+
+      final explicitRestored =
+          service.googleEventToScheduleForTest(explicitEvent);
+      expect(explicitRestored.time, '14:00');
+      expect(explicitRestored.endTime, '16:30');
+
+      final overnight = Schedule(
+        id: 's_night',
+        date: DateTime(2026, 12, 22),
+        title: '야간 작업',
+        time: '23:00',
+        endTime: '01:00',
+      );
+      final overnightEvent = service.scheduleToGoogleEventForTest(
+        overnight,
+        const [],
+        timeZone: 'Asia/Seoul',
+      );
+      expect(overnightEvent.end?.dateTime, DateTime(2026, 12, 23, 1, 0));
+      expect(
+        service.googleEventToScheduleForTest(overnightEvent).endTime,
+        '01:00',
+      );
+
+      final withoutEnd = Schedule(
+        id: 's_no_end',
+        date: DateTime(2026, 12, 22),
+        title: '짧은 일정',
+        time: '09:00',
+      );
+      final withoutEndEvent = service.scheduleToGoogleEventForTest(
+        withoutEnd,
+        const [],
+        timeZone: 'Asia/Seoul',
+      );
+      expect(withoutEndEvent.end?.dateTime, DateTime(2026, 12, 22, 10, 0));
+      expect(withoutEndEvent.extendedProperties?.private?['hasEndTime'], 'false');
+      expect(
+        service.googleEventToScheduleForTest(withoutEndEvent).endTime,
+        isNull,
+      );
+
+      // External Google Calendar event without Bygo private props imports endTime
+      final external = cal.Event(
+        id: 'ext_1',
+        summary: '외부 회의',
+        start: cal.EventDateTime(dateTime: DateTime(2026, 12, 22, 13, 0)),
+        end: cal.EventDateTime(dateTime: DateTime(2026, 12, 22, 15, 15)),
+      );
+      final imported = service.googleEventToScheduleForTest(external);
+      expect(imported.time, '13:00');
+      expect(imported.endTime, '15:15');
     });
   });
 }

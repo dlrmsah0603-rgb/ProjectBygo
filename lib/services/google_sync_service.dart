@@ -695,6 +695,21 @@ class GoogleSyncService {
   // ===========================================================================
   // 3. 변환 유틸리티: Schedule <-> Google Calendar Event (RRULE & Color & ExtendedProps)
   // ===========================================================================
+  @visibleForTesting
+  cal.Event scheduleToGoogleEventForTest(
+    Schedule schedule,
+    List<Situation> situations, {
+    String? timeZone,
+  }) =>
+      _scheduleToGoogleEvent(schedule, situations, timeZone: timeZone);
+
+  @visibleForTesting
+  Schedule googleEventToScheduleForTest(
+    cal.Event event, {
+    Schedule? existingLocal,
+  }) =>
+      _googleEventToSchedule(event, existingLocal: existingLocal);
+
   cal.Event _scheduleToGoogleEvent(
     Schedule schedule,
     List<Situation> situations, {
@@ -721,6 +736,7 @@ class GoogleSyncService {
       if (schedule.prepMinutesBefore != null)
         'prepMinutesBefore': schedule.prepMinutesBefore.toString(),
       'isAllDay': schedule.isAllDay.toString(),
+      'hasEndTime': schedule.hasEndTime.toString(),
     };
 
     final rrule = _scheduleToRRule(schedule);
@@ -762,7 +778,8 @@ class GoogleSyncService {
     }
 
     final startDt = schedule.scheduledDateTimeOn(baseDate);
-    final endDt = startDt.add(const Duration(hours: 1));
+    final endDt = schedule.endDateTimeForDay(baseDate) ??
+        startDt.add(const Duration(hours: 1));
     final effectiveTz = timeZone ?? _cachedLocalTimeZone ?? 'Asia/Seoul';
 
     return cal.Event(
@@ -816,6 +833,19 @@ class GoogleSyncService {
       timeStr = existingLocal?.time ?? '09:00';
     }
 
+    final String? endTimeStr;
+    if (isAllDay) {
+      endTimeStr = null;
+    } else if (privateProps['hasEndTime'] == 'false') {
+      endTimeStr = null;
+    } else if (event.end?.dateTime != null) {
+      final endLocal = event.end!.dateTime!.toLocal();
+      endTimeStr =
+          '${endLocal.hour.toString().padLeft(2, '0')}:${endLocal.minute.toString().padLeft(2, '0')}';
+    } else {
+      endTimeStr = existingLocal?.endTime;
+    }
+
     // 외부에서 생성된 일정이면 situationName 및 tags는 미지정(null / 빈 리스트) 유지
     String? situationName =
         privateProps['situationName'] ?? existingLocal?.situationName;
@@ -842,6 +872,7 @@ class GoogleSyncService {
       date: eventDate,
       title: event.summary ?? existingLocal?.title ?? '(제목 없음)',
       time: timeStr,
+      endTime: endTimeStr,
       isAllDay: isAllDay,
       tags: tags,
       situationName: situationName,

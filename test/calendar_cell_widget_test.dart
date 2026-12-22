@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:projectbygo/models/schedule_model.dart';
+import 'package:projectbygo/models/todo_model.dart';
 import 'package:projectbygo/screens/calendar_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:table_calendar/table_calendar.dart';
@@ -219,5 +220,158 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Default filter shows all schedules including untagged and filters when tag chip selected',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final schedules = [
+      Schedule(
+        id: 'sc_work',
+        date: today,
+        title: '업무 미팅',
+        time: '10:00',
+        tags: const ['업무'],
+      ),
+      Schedule(
+        id: 'sc_plain',
+        date: today,
+        title: '태그 없는 일정',
+        time: '12:00',
+      ),
+    ];
+    final todos = [
+      TodoItem(id: 'td_1', title: '장보기', dueDate: today),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+          useMaterial3: true,
+        ),
+        home: CalendarScreen(
+          schedules: schedules,
+          situations: const [],
+          todos: todos,
+          showTips: false,
+          onSchedulesChanged: (_) {},
+          onSituationsChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Default: no tag selected -> all schedules and todos visible
+    expect(find.text('업무 미팅'), findsWidgets);
+    expect(find.text('태그 없는 일정'), findsWidgets);
+    expect(find.text('장보기'), findsWidgets);
+
+    // Select #업무 chip -> only tagged schedule shown
+    await tester.tap(find.widgetWithText(FilterChip, '#업무'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('업무 미팅'), findsWidgets);
+    expect(find.text('태그 없는 일정'), findsNothing);
+
+    // Toggle 할 일 off -> todo hidden
+    await tester.tap(find.widgetWithText(FilterChip, '할 일'));
+    await tester.pumpAndSettle();
+    expect(find.text('장보기'), findsNothing);
+
+    // Tap 전체 -> restores all schedules and todos
+    await tester.tap(find.widgetWithText(FilterChip, '전체'));
+    await tester.pumpAndSettle();
+    expect(find.text('업무 미팅'), findsWidgets);
+    expect(find.text('태그 없는 일정'), findsWidgets);
+    expect(find.text('장보기'), findsWidgets);
+  });
+
+  testWidgets(
+      'Persists and restores calendar height stage and filter state via SharedPreferences',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final schedules = [
+      Schedule(
+        id: 'sc_work',
+        date: today,
+        title: '업무 미팅',
+        time: '10:00',
+        tags: const ['업무'],
+      ),
+      Schedule(
+        id: 'sc_plain',
+        date: today,
+        title: '태그 없는 일정',
+        time: '12:00',
+      ),
+    ];
+    final todos = [
+      TodoItem(id: 'td_1', title: '장보기', dueDate: today),
+    ];
+
+    Widget buildScreen() => MaterialApp(
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+            useMaterial3: true,
+          ),
+          home: CalendarScreen(
+            key: UniqueKey(),
+            schedules: schedules,
+            situations: const [],
+            todos: todos,
+            showTips: false,
+            onSchedulesChanged: (_) {},
+            onSituationsChanged: (_) {},
+          ),
+        );
+
+    await tester.pumpWidget(buildScreen());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilterChip, '#업무'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, '할 일'));
+    await tester.pumpAndSettle();
+
+    final dragHandleFinder = find.byWidgetPredicate(
+      (w) =>
+          w is GestureDetector &&
+          w.behavior == HitTestBehavior.opaque &&
+          w.onVerticalDragUpdate != null &&
+          w.onVerticalDragEnd != null,
+    );
+    await tester.drag(dragHandleFinder, const Offset(0, -450));
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('bygo_calendar_height_stage'), 'twoWeeks');
+    expect(prefs.getStringList('bygo_calendar_selected_tags'), ['업무']);
+    expect(prefs.getBool('bygo_calendar_show_todos'), isFalse);
+
+    // Mount a fresh CalendarScreen and verify state restoration
+    await tester.pumpWidget(buildScreen());
+    await tester.pumpAndSettle();
+
+    final tableCalendar = tester.widget<TableCalendar<Object>>(
+      find.byType(TableCalendar<Object>),
+    );
+    expect(tableCalendar.calendarFormat, CalendarFormat.twoWeeks);
+    expect(find.text('업무 미팅'), findsWidgets);
+    expect(find.text('태그 없는 일정'), findsNothing);
+    expect(find.text('장보기'), findsNothing);
   });
 }

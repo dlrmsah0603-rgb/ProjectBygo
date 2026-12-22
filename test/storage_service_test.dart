@@ -275,4 +275,52 @@ void main() {
       expect((await storage.loadTodos()).single.id, 't1');
     });
   });
+
+  group('Schedule.endTime & calendar view state persistence', () {
+    test('Schedule endTime serialization, display text, and overnight endDateTimeForDay', () {
+      final day = DateTime(2026, 12, 22);
+      final normal = Schedule(
+        id: 'e1',
+        date: day,
+        title: '스터디',
+        time: '14:00',
+        endTime: '16:30',
+      );
+      expect(normal.hasEndTime, isTrue);
+      expect(normal.timeDisplayText, '14:00 ~ 16:30');
+      expect(normal.endDateTimeForDay(day), DateTime(2026, 12, 22, 16, 30));
+
+      final restored = Schedule.fromJson(normal.toJson());
+      expect(restored.endTime, '16:30');
+      expect(restored.copyWith(clearEndTime: true).endTime, isNull);
+
+      final overnight = normal.copyWith(time: '23:00', endTime: '01:00');
+      expect(overnight.endDateTimeForDay(day), DateTime(2026, 12, 23, 1, 0));
+
+      final sameTime = normal.copyWith(time: '10:00', endTime: '10:00');
+      expect(sameTime.endDateTimeForDay(day), DateTime(2026, 12, 22, 11, 0));
+
+      final allDay = normal.copyWith(isAllDay: true);
+      expect(allDay.hasEndTime, isFalse);
+      expect(allDay.timeDisplayText, '종일');
+      expect(allDay.endDateTimeForDay(day), isNull);
+    });
+
+    test('StorageService saves and loads calendar height stage, tags, and showTodos', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StorageService();
+
+      expect(await storage.loadCalendarHeightStage(), isNull);
+      expect(await storage.loadCalendarSelectedTags(), isEmpty);
+      expect(await storage.loadCalendarShowTodos(), isTrue);
+
+      expect(await storage.saveCalendarHeightStage('expanded'), isTrue);
+      expect(await storage.saveCalendarSelectedTags(['업무', '개인']), isTrue);
+      expect(await storage.saveCalendarShowTodos(false), isTrue);
+
+      expect(await storage.loadCalendarHeightStage(), 'expanded');
+      expect(await storage.loadCalendarSelectedTags(), ['업무', '개인']);
+      expect(await storage.loadCalendarShowTodos(), isFalse);
+    });
+  });
 }

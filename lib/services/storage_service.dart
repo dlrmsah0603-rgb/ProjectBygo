@@ -150,6 +150,10 @@ class StorageService {
   static const String _keyWidgetPayload = 'bygo_home_widget_payload';
   static const String _keyWidgetDisplayText = 'bygo_home_widget_text';
 
+  static const String _keyCalendarHeightStage = 'bygo_calendar_height_stage';
+  static const String _keyCalendarSelectedTags = 'bygo_calendar_selected_tags';
+  static const String _keyCalendarShowTodos = 'bygo_calendar_show_todos';
+
   static const MethodChannel _widgetChannel =
       MethodChannel('com.bygo.app/widget');
 
@@ -1007,5 +1011,63 @@ class StorageService {
   Future<String> buildBackupJsonString() async {
     final data = await _buildBackupDataMap();
     return jsonEncode(data);
+  }
+
+  // --- 13. 캘린더 뷰 상태(높이 단계 및 필터) 영구 저장 ---
+  Future<String?> loadCalendarHeightStage() async {
+    try {
+      final prefs = await _prefsProvider();
+      return prefs.getString(_keyCalendarHeightStage);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> saveCalendarHeightStage(String stage) async {
+    try {
+      final prefs = await _prefsProvider();
+      return await _setString(prefs, _keyCalendarHeightStage, stage);
+    } catch (e) {
+      debugPrint('[StorageService] saveCalendarHeightStage error: $e');
+      return false;
+    }
+  }
+
+  Future<List<String>> loadCalendarSelectedTags() async {
+    try {
+      final prefs = await _prefsProvider();
+      return prefs.getStringList(_keyCalendarSelectedTags) ?? <String>[];
+    } catch (_) {
+      return <String>[];
+    }
+  }
+
+  Future<bool> saveCalendarSelectedTags(List<String> tags) async {
+    try {
+      final prefs = await _prefsProvider();
+      return await prefs.setStringList(_keyCalendarSelectedTags, tags);
+    } catch (e) {
+      debugPrint('[StorageService] saveCalendarSelectedTags error: $e');
+      return false;
+    }
+  }
+
+  Future<bool> loadCalendarShowTodos() async {
+    try {
+      final prefs = await _prefsProvider();
+      return prefs.getBool(_keyCalendarShowTodos) ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> saveCalendarShowTodos(bool show) async {
+    try {
+      final prefs = await _prefsProvider();
+      return await prefs.setBool(_keyCalendarShowTodos, show);
+    } catch (e) {
+      debugPrint('[StorageService] saveCalendarShowTodos error: $e');
+      return false;
+    }
   }
 }

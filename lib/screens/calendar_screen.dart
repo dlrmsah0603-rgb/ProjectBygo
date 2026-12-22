@@ -5,6 +5,7 @@ import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../models/todo_model.dart';
 import '../services/google_sync_service.dart';
+import '../services/storage_service.dart';
 import 'settings_screen.dart';
 
 enum _CalendarHeightStage { twoWeeks, month, expanded }
@@ -45,8 +46,8 @@ class CalendarScreen extends StatefulWidget {
   State<CalendarScreen> createState() => _CalendarScreenState();
 }
 
-class _CalendarScreenState extends State<CalendarScreen> {
-  static const String _todoFilterKey = '__BYGO_TODO_FILTER__';
+class _CalendarScreenState extends State<CalendarScreen>
+    with AutomaticKeepAliveClientMixin<CalendarScreen> {
   static const List<String> _weekdayLabels = [
     '월',
     '화',
@@ -57,14 +58,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
     '일',
   ];
 
+  final StorageService _storage = StorageService();
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
   _CalendarHeightStage _heightStage = _CalendarHeightStage.month;
   double? _dragHeightOverride;
 
-  final Set<String> _selectedFilterKeys = <String>{};
-  final Set<String> _knownTags = <String>{};
-  bool _filtersInitialized = false;
+  final Set<String> _selectedTags = <String>{};
+  bool _showTodosInCalendar = true;
+
+  @override
+  bool get wantKeepAlive => true;
 
   bool _isSearching = false;
   String _searchQuery = '';
@@ -81,13 +85,28 @@ class _CalendarScreenState extends State<CalendarScreen> {
   void initState() {
     super.initState();
     SettingsScreen.ensureSyncPrefsLoaded();
-    _syncFilterTags();
+    _restoreCalendarViewState();
   }
 
-  @override
-  void didUpdateWidget(covariant CalendarScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncFilterTags();
+  Future<void> _restoreCalendarViewState() async {
+    final savedStage = await _storage.loadCalendarHeightStage();
+    final savedTags = await _storage.loadCalendarSelectedTags();
+    final savedShowTodos = await _storage.loadCalendarShowTodos();
+    if (!mounted) return;
+    setState(() {
+      if (savedStage != null) {
+        for (final stage in _CalendarHeightStage.values) {
+          if (stage.name == savedStage) {
+            _heightStage = stage;
+            break;
+          }
+        }
+      }
+      _selectedTags
+        ..clear()
+        ..addAll(savedTags);
+      _showTodosInCalendar = savedShowTodos;
+    });
   }
 
   @override
@@ -118,23 +137,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
     return ordered;
   }
 
-  void _syncFilterTags() {
-    final currentTags = _allTags;
-    if (!_filtersInitialized) {
-      _selectedFilterKeys.add(_todoFilterKey);
-      _selectedFilterKeys.addAll(currentTags);
-      _knownTags.addAll(currentTags);
-      _filtersInitialized = true;
-      return;
-    }
-    for (final t in currentTags) {
-      if (!_knownTags.contains(t)) {
-        _knownTags.add(t);
-        _selectedFilterKeys.add(t);
-      }
-    }
-  }
-
   Situation? _findSituationForSchedule(Schedule sc) {
     final sitName = (sc.situationName ?? '').trim();
     if (sitName.isNotEmpty) {
@@ -154,24 +156,24 @@ class _CalendarScreenState extends State<CalendarScreen> {
   List<Schedule> _getSchedulesForDay(DateTime day) {
     final allTags = _allTags;
     final activeTagFilters =
-        _selectedFilterKeys.where((k) => k != _todoFilterKey).toSet();
-
-    if (_selectedFilterKeys.isEmpty) return [];
+        _selectedTags.where((t) => allTags.contains(t)).toSet();
 
     return _activeSchedules.where((sc) {
       if (!sc.occursOn(day)) return false;
 
-      if (sc.tags.isEmpty && sc.tag.trim().isEmpty) {
-        return activeTagFilters.isNotEmpty || allTags.isEmpty;
-      }
-      final scTags = sc.tags.isNotEmpty ? sc.tags : <String>[sc.tag.trim()];
+      // 태그 미선택 시 모든 일정(태그 없는 일정 포함) 표시
+      if (activeTagFilters.isEmpty) return true;
+
+      final scTags = sc.tags.isNotEmpty
+          ? sc.tags
+          : (sc.tag.trim().isNotEmpty ? <String>[sc.tag.trim()] : <String>[]);
       return scTags.any((t) => activeTagFilters.contains(t.trim()));
     }).toList()
       ..sort((a, b) => a.time.compareTo(b.time));
   }
 
   List<TodoItem> _getTodosForDay(DateTime day) {
-    if (!_selectedFilterKeys.contains(_todoFilterKey)) return [];
+    if (!_showTodosInCalendar) return [];
     return _activeTodos.where((todo) {
       if (todo.dueDate == null) return false;
       return todo.dueDate!.year == day.year &&
@@ -385,6 +387,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
     String? selectedTime = existing != null && existing.isAllDay
         ? null
         : (existing?.time ?? '09:00');
+    String? selectedEndTime =
+        existing != null && existing.isAllDay ? null : existing?.endTime;
     String? selectedSituationName = existing?.situationName;
     final List<String> selectedTags = List<String>.from(existing?.tags ?? []);
     if (selectedTags.isEmpty &&
@@ -568,11 +572,68 @@ class _CalendarScreenState extends State<CalendarScreen> {
                               icon: const Icon(Icons.close, size: 18),
                               onPressed: () => setDialogState(() {
                                 selectedTime = null;
+                                selectedEndTime = null;
                                 prepMinutesBefore = null;
                               }),
                             ),
                         ],
                       ),
+                      if (selectedTime != null) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () async {
+                                  HapticFeedback.selectionClick();
+                                  final startParts = selectedTime!.split(':');
+                                  final defaultHour =
+                                      ((int.tryParse(startParts[0]) ?? 9) + 1) %
+                                          24;
+                                  final defaultMinute = startParts.length > 1
+                                      ? (int.tryParse(startParts[1]) ?? 0)
+                                      : 0;
+                                  final endParts = selectedEndTime?.split(':');
+                                  final initial = TimeOfDay(
+                                    hour: endParts != null
+                                        ? (int.tryParse(endParts[0]) ??
+                                            defaultHour)
+                                        : defaultHour,
+                                    minute: endParts != null &&
+                                            endParts.length > 1
+                                        ? (int.tryParse(endParts[1]) ??
+                                            defaultMinute)
+                                        : defaultMinute,
+                                  );
+                                  final picked = await showTimePicker(
+                                    context: ctx,
+                                    initialTime: initial,
+                                  );
+                                  if (picked != null) {
+                                    setDialogState(() {
+                                      selectedEndTime =
+                                          '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+                                    });
+                                  }
+                                },
+                                icon: const Icon(Icons.schedule, size: 16),
+                                label: Text(
+                                  selectedEndTime == null
+                                      ? '종료 시간 (선택)'
+                                      : '종료: $selectedEndTime',
+                                ),
+                              ),
+                            ),
+                            if (selectedEndTime != null)
+                              IconButton(
+                                tooltip: '종료 시간 지우기',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () =>
+                                    setDialogState(() => selectedEndTime = null),
+                              ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 14),
 
                       // 4. 다중 태그 선택 및 직접 추가
@@ -878,16 +939,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             ? List<int>.from(repeatWeekdays)
                             : <int>[];
 
-                    for (final t in selectedTags) {
-                      _knownTags.add(t);
-                      _selectedFilterKeys.add(t);
-                    }
-
                     HapticFeedback.mediumImpact();
 
                     final isAllDay = selectedTime == null;
                     final effectiveTime =
                         selectedTime ?? (existing?.time ?? '00:00');
+                    final effectiveEndTime = isAllDay ? null : selectedEndTime;
                     final effectivePrep =
                         isAllDay ? null : prepMinutesBefore;
 
@@ -897,6 +954,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         date: startDate,
                         title: title,
                         time: effectiveTime,
+                        endTime: effectiveEndTime,
                         tags: selectedTags,
                         situationName: selectedSituationName,
                         repeatType: repeatType,
@@ -919,6 +977,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       existing.date = startDate;
                       existing.title = title;
                       existing.time = effectiveTime;
+                      existing.endTime = effectiveEndTime;
                       existing.tags = List<String>.from(selectedTags);
                       existing.situationName = selectedSituationName;
                       existing.repeatType = repeatType;
@@ -976,6 +1035,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         date: _selectedDay,
                         title: title,
                         time: effectiveTime,
+                        endTime: effectiveEndTime,
                         tags: selectedTags,
                         situationName: selectedSituationName,
                         repeatType: ScheduleRepeatType.none,
@@ -1000,6 +1060,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         date: _selectedDay,
                         title: title,
                         time: effectiveTime,
+                        endTime: effectiveEndTime,
                         tags: selectedTags,
                         situationName: selectedSituationName,
                         repeatType: repeatType,
@@ -1017,6 +1078,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       existing.date = startDate;
                       existing.title = title;
                       existing.time = effectiveTime;
+                      existing.endTime = effectiveEndTime;
                       existing.tags = List<String>.from(selectedTags);
                       existing.situationName = selectedSituationName;
                       existing.repeatType = repeatType;
@@ -1491,12 +1553,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final scheme = Theme.of(context).colorScheme;
     final daySchedules = _getSchedulesForDay(_selectedDay);
     final dayTodos = _getTodosForDay(_selectedDay);
     final allTags = _allTags;
-    final allChipsSelected = _selectedFilterKeys.contains(_todoFilterKey) &&
-        allTags.every((t) => _selectedFilterKeys.contains(t));
+    final isShowingAll = _selectedTags.isEmpty && _showTodosInCalendar;
 
     return ValueListenableBuilder<bool>(
       valueListenable: SettingsScreen.googleCalendarSyncNotifier,
@@ -1551,19 +1613,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                     children: [
                                       FilterChip(
                                         label: const Text('전체'),
-                                        selected: allChipsSelected,
+                                        selected: isShowingAll,
                                         onSelected: (_) {
                                           HapticFeedback.selectionClick();
                                           setState(() {
-                                            if (allChipsSelected) {
-                                              _selectedFilterKeys.clear();
-                                            } else {
-                                              _selectedFilterKeys
-                                                  .add(_todoFilterKey);
-                                              _selectedFilterKeys
-                                                  .addAll(allTags);
-                                            }
+                                            _selectedTags.clear();
+                                            _showTodosInCalendar = true;
                                           });
+                                          _storage.saveCalendarSelectedTags(
+                                            const [],
+                                          );
+                                          _storage.saveCalendarShowTodos(true);
                                         },
                                       ),
                                       const SizedBox(width: 6),
@@ -1574,25 +1634,19 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                           color: Colors.teal,
                                         ),
                                         label: const Text('할 일'),
-                                        selected: _selectedFilterKeys
-                                            .contains(_todoFilterKey),
+                                        selected: _showTodosInCalendar,
                                         onSelected: (sel) {
                                           HapticFeedback.selectionClick();
                                           setState(() {
-                                            if (sel) {
-                                              _selectedFilterKeys
-                                                  .add(_todoFilterKey);
-                                            } else {
-                                              _selectedFilterKeys
-                                                  .remove(_todoFilterKey);
-                                            }
+                                            _showTodosInCalendar = sel;
                                           });
+                                          _storage.saveCalendarShowTodos(sel);
                                         },
                                       ),
                                       const SizedBox(width: 6),
                                       ...allTags.map((tag) {
                                         final isSelected =
-                                            _selectedFilterKeys.contains(tag);
+                                            _selectedTags.contains(tag);
                                         return Padding(
                                           padding:
                                               const EdgeInsets.only(right: 6),
@@ -1603,12 +1657,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                               HapticFeedback.selectionClick();
                                               setState(() {
                                                 if (selected) {
-                                                  _selectedFilterKeys.add(tag);
+                                                  _selectedTags.add(tag);
                                                 } else {
-                                                  _selectedFilterKeys
-                                                      .remove(tag);
+                                                  _selectedTags.remove(tag);
                                                 }
                                               });
+                                              _storage.saveCalendarSelectedTags(
+                                                _selectedTags.toList(),
+                                              );
                                             },
                                           ),
                                         );
@@ -1656,7 +1712,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                   leading: const Icon(Icons.event_note),
                                   title: Text(sc.title),
                                   subtitle: Text(
-                                    '${Schedule.dateKey(sc.date)} (${sc.time})  ${sc.tags.map((t) => '#$t').join(' ')}',
+                                    '${Schedule.dateKey(sc.date)} (${sc.timeDisplayText})  ${sc.tags.map((t) => '#$t').join(' ')}',
                                   ),
                                   onTap: () {
                                     HapticFeedback.selectionClick();
@@ -1803,6 +1859,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             _heightStage = _CalendarHeightStage.expanded;
                           }
                         });
+                        _storage.saveCalendarHeightStage(_heightStage.name);
                       },
                       child: Container(
                         width: double.infinity,
@@ -1822,15 +1879,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
                     // --- 선택된 날짜의 일정 및 할 일 리스트 ---
                     Expanded(
-                      child: _selectedFilterKeys.isEmpty
-                          ? const Center(
-                              child: Text(
-                                '선택된 필터가 없습니다. 상단 필터를 1개 이상 선택해 주세요.',
-                                style: TextStyle(color: Colors.grey),
-                              ),
-                            )
-                          : (daySchedules.isEmpty && dayTodos.isEmpty)
-                              ? Center(
+                      child: (daySchedules.isEmpty && dayTodos.isEmpty)
+                          ? Center(
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -1978,9 +2028,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                                         const SizedBox(
                                                             width: 3),
                                                         Text(
-                                                          sc.isAllDay
-                                                              ? '종일'
-                                                              : sc.time,
+                                                          sc.timeDisplayText,
                                                           style: TextStyle(
                                                             fontWeight: sc.isAllDay
                                                                 ? FontWeight.bold
