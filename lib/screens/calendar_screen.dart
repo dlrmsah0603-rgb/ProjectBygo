@@ -5,6 +5,7 @@ import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../models/todo_model.dart';
 import '../services/google_sync_service.dart';
+import '../services/korean_holiday_service.dart';
 import '../services/storage_service.dart';
 import 'settings_screen.dart';
 
@@ -16,6 +17,8 @@ class CalendarScreen extends StatefulWidget {
   final List<TodoItem> todos;
   final List<String> tagOrder;
   final bool showTips;
+  final bool showHolidays;
+  final DateTime? initialFocusedDay;
   final bool? isGoogleCalendarSynced;
   final bool isSyncingCalendar;
   final VoidCallback? onSyncGoogleCalendar;
@@ -32,6 +35,8 @@ class CalendarScreen extends StatefulWidget {
     this.todos = const [],
     this.tagOrder = const [],
     this.showTips = true,
+    this.showHolidays = true,
+    this.initialFocusedDay,
     this.isGoogleCalendarSynced,
     this.isSyncingCalendar = false,
     this.onSyncGoogleCalendar,
@@ -84,6 +89,13 @@ class _CalendarScreenState extends State<CalendarScreen>
   @override
   void initState() {
     super.initState();
+    final initialDay = widget.initialFocusedDay;
+    if (initialDay != null) {
+      final normalized =
+          DateTime(initialDay.year, initialDay.month, initialDay.day);
+      _focusedDay = normalized;
+      _selectedDay = normalized;
+    }
     SettingsScreen.ensureSyncPrefsLoaded();
     _restoreCalendarViewState();
   }
@@ -1327,6 +1339,12 @@ class _CalendarScreenState extends State<CalendarScreen>
     final isOutside = day.month != focusedDay.month;
     final isWeekend =
         day.weekday == DateTime.saturday || day.weekday == DateTime.sunday;
+    final holiday = widget.showHolidays
+        ? KoreanHolidayService.instance.getHoliday(day)
+        : null;
+    final holidayRed = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFFF6B6B)
+        : const Color(0xFFD32F2F);
     final events = <Object>[
       ..._getSchedulesForDay(day),
       ..._getTodosForDay(day),
@@ -1371,15 +1389,19 @@ class _CalendarScreenState extends State<CalendarScreen>
               fontWeight: (isToday || isSelected)
                   ? FontWeight.w800
                   : FontWeight.w500,
-              color: isOutside
-                  ? scheme.onSurface.withValues(alpha: 0.35)
-                  : isToday
-                      ? scheme.primary
-                      : isSelected
-                          ? scheme.onPrimaryContainer
-                          : isWeekend
-                              ? scheme.onSurface.withValues(alpha: 0.72)
-                              : scheme.onSurface,
+              color: holiday != null
+                  ? (isOutside
+                      ? holidayRed.withValues(alpha: 0.4)
+                      : holidayRed)
+                  : isOutside
+                      ? scheme.onSurface.withValues(alpha: 0.35)
+                      : isToday
+                          ? scheme.primary
+                          : isSelected
+                              ? scheme.onPrimaryContainer
+                              : isWeekend
+                                  ? scheme.onSurface.withValues(alpha: 0.72)
+                                  : scheme.onSurface,
             ),
           );
 
@@ -1400,6 +1422,29 @@ class _CalendarScreenState extends State<CalendarScreen>
                 padding: const EdgeInsets.only(bottom: 1.0),
                 child: dateText,
               ),
+              if (holiday != null && cellConstraints.maxHeight >= 28.0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 1.0),
+                  child: Text(
+                    holiday.shortName,
+                    key: ValueKey(
+                        'calendar_holiday_text_${day.year}_${day.month}_${day.day}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    textScaler: MediaQuery.textScalerOf(context).clamp(
+                      maxScaleFactor: 1.05,
+                    ),
+                    style: TextStyle(
+                      fontSize: 8.0,
+                      height: 1.1,
+                      fontWeight: FontWeight.w600,
+                      color: isOutside
+                          ? holidayRed.withValues(alpha: 0.45)
+                          : holidayRed,
+                    ),
+                  ),
+                ),
               Expanded(
                 child: events.isEmpty
                     ? const SizedBox.shrink()
@@ -1591,6 +1636,12 @@ class _CalendarScreenState extends State<CalendarScreen>
     final scheme = Theme.of(context).colorScheme;
     final daySchedules = _getSchedulesForDay(_selectedDay);
     final dayTodos = _getTodosForDay(_selectedDay);
+    final selectedHoliday = widget.showHolidays
+        ? KoreanHolidayService.instance.getHoliday(_selectedDay)
+        : null;
+    final holidayBannerRed = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFFF6B6B)
+        : const Color(0xFFD32F2F);
     final allTags = _allTags;
     final isAllSchedulesSelected = _selectedTags.isEmpty;
 
@@ -1929,31 +1980,114 @@ class _CalendarScreenState extends State<CalendarScreen>
                     // --- 선택된 날짜의 일정 및 할 일 리스트 ---
                     Expanded(
                       child: (daySchedules.isEmpty && dayTodos.isEmpty)
-                          ? Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        '${_selectedDay.month}월 ${_selectedDay.day}일에 등록된 일정이 없습니다.',
-                                        style: const TextStyle(
-                                            color: Colors.grey),
+                          ? Column(
+                              children: [
+                                if (selectedHoliday != null)
+                                  Container(
+                                    key: const ValueKey(
+                                        'selected_day_holiday_banner'),
+                                    width: double.infinity,
+                                    margin:
+                                        const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: holidayBannerRed.withValues(
+                                          alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: holidayBannerRed.withValues(
+                                            alpha: 0.3),
                                       ),
-                                      const SizedBox(height: 8),
-                                      TextButton.icon(
-                                        onPressed: () => _showScheduleDialog(
-                                            targetDate: _selectedDay),
-                                        icon: const Icon(Icons.add),
-                                        label:
-                                            const Text('이 날짜에 일정 추가하기'),
-                                      ),
-                                    ],
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.celebration_outlined,
+                                          size: 16,
+                                          color: holidayBannerRed,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            selectedHoliday.name,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: holidayBannerRed,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                )
-                              : ListView(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      12, 8, 12, 88),
-                                  children: [
-                                    ...daySchedules.map((sc) {
+                                Expanded(
+                                  child: Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '${_selectedDay.month}월 ${_selectedDay.day}일에 등록된 일정이 없습니다.',
+                                          style: const TextStyle(
+                                              color: Colors.grey),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        TextButton.icon(
+                                          onPressed: () => _showScheduleDialog(
+                                              targetDate: _selectedDay),
+                                          icon: const Icon(Icons.add),
+                                          label:
+                                              const Text('이 날짜에 일정 추가하기'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : ListView(
+                              padding: const EdgeInsets.fromLTRB(
+                                  12, 8, 12, 88),
+                              children: [
+                                if (selectedHoliday != null)
+                                  Container(
+                                    key: const ValueKey(
+                                        'selected_day_holiday_banner'),
+                                    width: double.infinity,
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: holidayBannerRed.withValues(
+                                          alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: holidayBannerRed.withValues(
+                                            alpha: 0.3),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.celebration_outlined,
+                                          size: 16,
+                                          color: holidayBannerRed,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            selectedHoliday.name,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: holidayBannerRed,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ...daySchedules.map((sc) {
                                       final linkedSituation =
                                           _findSituationForSchedule(sc);
                                       final color = linkedSituation?.color ??

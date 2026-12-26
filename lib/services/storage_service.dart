@@ -153,6 +153,7 @@ class StorageService {
   static const String _keyCalendarHeightStage = 'bygo_calendar_height_stage';
   static const String _keyCalendarSelectedTags = 'bygo_calendar_selected_tags';
   static const String _keyCalendarShowTodos = 'bygo_calendar_show_todos';
+  static const String _keyShowKoreanHolidays = 'bygo_show_korean_holidays';
 
   static const MethodChannel _widgetChannel =
       MethodChannel('com.bygo.app/widget');
@@ -691,6 +692,7 @@ class StorageService {
     final autoReset = await loadAutoResetOnScheduleTime();
     final autoResetDaily = await loadAutoResetDaily();
     final dailyResetTime = await loadDailyResetTime();
+    final showKoreanHolidays = await loadShowKoreanHolidays();
 
     return {
       'version': 3,
@@ -703,6 +705,7 @@ class StorageService {
           : (themeMode == ThemeMode.dark ? 'dark' : 'system'),
       'seedColor': seedColor,
       'showTips': showTips,
+      'showKoreanHolidays': showKoreanHolidays,
       'autoResetOnScheduleTime': autoReset,
       'autoResetDaily': autoResetDaily,
       'dailyResetTime': dailyResetTime,
@@ -866,6 +869,10 @@ class StorageService {
           : null;
       final bool? parsedShowTips =
           decoded['showTips'] is bool ? decoded['showTips'] as bool : null;
+      final bool? parsedShowKoreanHolidays =
+          decoded['showKoreanHolidays'] is bool
+              ? decoded['showKoreanHolidays'] as bool
+              : null;
       final bool? parsedAutoReset = decoded['autoResetOnScheduleTime'] is bool
           ? decoded['autoResetOnScheduleTime'] as bool
           : null;
@@ -888,6 +895,8 @@ class StorageService {
         if (parsedThemeMode != null) _keyThemeMode: prefs.get(_keyThemeMode),
         if (parsedSeedColor != null) _keySeedColor: prefs.get(_keySeedColor),
         if (parsedShowTips != null) _keyShowTips: prefs.get(_keyShowTips),
+        if (parsedShowKoreanHolidays != null)
+          _keyShowKoreanHolidays: prefs.get(_keyShowKoreanHolidays),
         if (parsedAutoReset != null)
           _keyAutoResetOnTime: prefs.get(_keyAutoResetOnTime),
         if (parsedAutoResetDaily != null)
@@ -916,6 +925,10 @@ class StorageService {
         }
         if (allSaved && parsedShowTips != null) {
           allSaved = allSaved && await saveShowTips(parsedShowTips);
+        }
+        if (allSaved && parsedShowKoreanHolidays != null) {
+          allSaved = allSaved &&
+              await saveShowKoreanHolidays(parsedShowKoreanHolidays);
         }
         if (allSaved && parsedAutoReset != null) {
           allSaved =
@@ -1068,6 +1081,44 @@ class StorageService {
     } catch (e) {
       debugPrint('[StorageService] saveCalendarShowTodos error: $e');
       return false;
+    }
+  }
+
+  // --- 14. 대한민국 공휴일 표시 설정 ---
+  Future<bool> loadShowKoreanHolidays() async {
+    try {
+      final prefs = await _prefsProvider();
+      return prefs.getBool(_keyShowKoreanHolidays) ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> saveShowKoreanHolidays(bool show) async {
+    try {
+      final prefs = await _prefsProvider();
+      return await prefs.setBool(_keyShowKoreanHolidays, show);
+    } catch (e) {
+      debugPrint('[StorageService] saveShowKoreanHolidays error: $e');
+      return false;
+    }
+  }
+
+  // --- 15. 손상 데이터 백업 존재 여부 진단 플래그 (원본 내용 미노출) ---
+  Future<Map<String, bool>> getCorruptedBackupFlags() async {
+    try {
+      final prefs = await _prefsProvider();
+      return {
+        'schedules': prefs.containsKey('${_keySchedules}_corrupted_backup'),
+        'situations': prefs.containsKey('${_keySituations}_corrupted_backup'),
+        'todos': prefs.containsKey('${_keyTodos}_corrupted_backup'),
+      };
+    } catch (_) {
+      return const {
+        'schedules': false,
+        'situations': false,
+        'todos': false,
+      };
     }
   }
 }

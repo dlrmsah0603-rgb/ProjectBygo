@@ -1,7 +1,7 @@
 # Project Bygo 개발 TODO 리스트
 
 > 출처: [Gemini Notebook: Project Bygo](https://gemini.google.com/notebook/251da4cf-9909-4026-a2d5-ba81124b46e7)  
-> 최종 갱신: 2026-12-22 (실제 코드 전수 점검 후 미구현 항목 기준 재정렬)
+> 최종 갱신: 2026-12-27 (공휴일 표시 및 버그 리포트 자동 첨부/양식 기능 구현 완료)
 
 ---
 
@@ -16,10 +16,6 @@
 - [ ] **가벼운 할 일 (리프레시 태스크) 기능 추가**
   - 집중력이 떨어지거나 쉬고 싶을 때 쇼츠·릴스·게임 대신 부담 없이 하나씩 지우며 환기하는 5~15분 마이크로 태스크 리스트
   - 마감일/반복 압박 없는 초경량 등록, 할 일 탭 내 분리 배치(또는 섹션 전환), 랜덤 뽑기 추천 카드 및 소요 시간 구분 등 세부 스펙 구체화 예정
-- [ ] **공휴일 표시 기능 추가**
-  - 캘린더에 대한민국 공휴일(대체공휴일 포함) 날짜 강조 및 공휴일명 표시 (공휴일 데이터 소스/Google 대한민국 공휴일 캘린더 연동 여부 추후 결정)
-- [ ] **버그 리포트 메일용 자동 파일 첨부 / 포맷 작성 기능 추가**
-  - 기기 정보 템플릿 작성 및 진단 백업 데이터/로그 파일 첨부
 - [ ] **홈 화면 네이티브 위젯(Widget) 구현** *(부분 구현: Flutter 측 `MethodChannel('com.bygo.app/widget')` 및 인앱 프리뷰 패널 존재, Android 네이티브 `AppWidgetProvider` 미구현)*
   - Android/iOS 네이티브 홈 위젯을 구현해 앱을 열지 않고도 당일 일정 및 체크리스트 달성률 확인/체크 지원
 - [ ] **습관(Habit) 관련 기능 추가** (루틴 반복, 스트릭 트래킹 등)
@@ -50,3 +46,5 @@
 - [x] **캘린더 탭 필터링 및 확장 상태 유지 기능 구현** (`AutomaticKeepAliveClientMixin` + `SharedPreferences` 높이/필터 영구 저장 및 복원)
 - [x] **앱 종료 전 확인 1회 기능 추가** (`main.dart` `PopScope` 2초 내 두 번 뒤로가기 시 종료)
 - [x] **일정별 체크리스트 독립 진행도 분리 (상황 원본 연동 버그 수정)** (`Schedule.checkedItemIdsByDate`로 일정+날짜별 독립 체크 상태 저장, 상황 원본 실시간 템플릿 참조 및 바텀시트 체크/해제 전용 격리)
+- [x] **공휴일 표시 기능 추가** (`KoreanHolidayService` 오프라인 2020~2035 설/추석/부처님오신날·제헌절 2026+ 재지정·선거일/임시공휴일·대체공휴일 계산, `CalendarScreen` 빨간 날짜/셀 내 공휴일명/선택일 배너, `SettingsScreen` ON/OFF 토글 및 `StorageService` 영구 저장/백업 연동)
+- [x] **버그 리포트 메일용 자동 파일 첨부 / 포맷 작성 기능 추가** (`AppDiagnosticLogger` 민감 정보 마스킹 최근 50건 오류 수집, `BugReportService` 기기·앱·데이터 건수 진단 JSON 생성 및 선택적 백업 파일 첨부, `flutter_email_sender` → `share_plus` → 클립보드 복사 폴백, `SettingsScreen` 버그 리포트 다이얼로그 및 수신 이메일 `dlrmsah0603@gmail.com` 기본 지정)

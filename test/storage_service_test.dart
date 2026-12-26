@@ -386,4 +386,26 @@ void main() {
       expect(loaded.checkedItemIdsForDate(dayB), {'g1'});
     });
   });
+
+  group('StorageService Korean holidays preference', () {
+    test('defaults to true, saves false, and round-trips through backup JSON (version 3)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StorageService();
+
+      expect(await storage.loadShowKoreanHolidays(), isTrue);
+      expect(await storage.saveShowKoreanHolidays(false), isTrue);
+      expect(await storage.loadShowKoreanHolidays(), isFalse);
+
+      final backupJson = await storage.exportBackupJson();
+      final decoded = jsonDecode(backupJson) as Map<String, dynamic>;
+      expect(decoded['version'], 3);
+      expect(decoded['showKoreanHolidays'], isFalse);
+
+      await storage.saveShowKoreanHolidays(true);
+      expect(await storage.loadShowKoreanHolidays(), isTrue);
+
+      expect(await storage.importBackupJson(backupJson), isTrue);
+      expect(await storage.loadShowKoreanHolidays(), isFalse);
+    });
+  });
 }

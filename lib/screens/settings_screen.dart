@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/bug_report_service.dart';
 import '../services/google_sync_service.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -21,6 +22,7 @@ class SettingsScreen extends StatefulWidget {
   final List<TodoItem> todos;
 
   final bool showTips;
+  final bool showKoreanHolidays;
   final bool autoResetOnScheduleTime;
   final bool autoResetDaily;
   final String dailyResetTime;
@@ -31,6 +33,7 @@ class SettingsScreen extends StatefulWidget {
   final ValueChanged<int>? onSeedColorChanged;
   final ValueChanged<int>? onThemeColorChanged;
   final ValueChanged<bool> onShowTipsChanged;
+  final ValueChanged<bool>? onShowKoreanHolidaysChanged;
   final ValueChanged<bool>? onAutoResetChanged;
   final ValueChanged<bool>? onAutoResetDailyChanged;
   final ValueChanged<String>? onDailyResetTimeChanged;
@@ -48,6 +51,7 @@ class SettingsScreen extends StatefulWidget {
   final Function? onImportBackup;
   final VoidCallback? onResetData;
   final VoidCallback? onClearAllData;
+  final BugReportService? bugReportService;
 
   const SettingsScreen({
     super.key,
@@ -59,6 +63,7 @@ class SettingsScreen extends StatefulWidget {
     this.situations = const [],
     this.todos = const [],
     this.showTips = true,
+    this.showKoreanHolidays = true,
     this.autoResetOnScheduleTime = true,
     this.autoResetDaily = true,
     this.dailyResetTime = '00:00',
@@ -68,6 +73,7 @@ class SettingsScreen extends StatefulWidget {
     this.onSeedColorChanged,
     this.onThemeColorChanged,
     required this.onShowTipsChanged,
+    this.onShowKoreanHolidaysChanged,
     this.onAutoResetChanged,
     this.onAutoResetDailyChanged,
     this.onDailyResetTimeChanged,
@@ -81,6 +87,7 @@ class SettingsScreen extends StatefulWidget {
     this.onImportBackup,
     this.onResetData,
     this.onClearAllData,
+    this.bugReportService,
   });
 
   // 0xFF000000 = 블랙 앤 화이트 테마 식별 코드
@@ -1261,6 +1268,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               widget.onShowTipsChanged(val);
                             },
                           ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            key: const ValueKey(
+                                'settings_korean_holidays_switch'),
+                            title: const Text(
+                              '대한민국 공휴일 표시',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            subtitle: const Text(
+                              '캘린더에 대한민국 법정공휴일 및 대체공휴일을 빨간색으로 표시합니다.',
+                            ),
+                            value: widget.showKoreanHolidays,
+                            onChanged: (val) {
+                              HapticFeedback.selectionClick();
+                              widget.onShowKoreanHolidaysChanged?.call(val);
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -1425,6 +1449,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                     ),
+
+                    const SizedBox(height: 12),
+
+                    // --- 6. 지원 및 피드백 (버그 리포트) ---
+                    Card(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+                            child: Text(
+                              '지원 및 피드백',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          ListTile(
+                            key: const ValueKey('settings_bug_report_tile'),
+                            leading: Icon(
+                              Icons.bug_report_outlined,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            title: const Text(
+                              '버그 리포트 보내기',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: const Text(
+                              '기기·진단 정보 파일과 양식을 자동 작성해 개발자에게 메일로 보냅니다.',
+                            ),
+                            onTap: () => _showBugReportDialog(context),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 );
               },
@@ -1432,6 +1495,312 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
         );
       },
+    );
+  }
+
+  Future<void> _showBugReportDialog(BuildContext context) async {
+    final service = widget.bugReportService ?? BugReportService();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _BugReportDialog(
+        service: service,
+        messenger: messenger,
+        buildDraft: ({
+          required String title,
+          required String description,
+          required bool includeBackupData,
+        }) {
+          return service.buildDraft(
+            title: title,
+            description: description,
+            includeBackupData: includeBackupData,
+            themeMode: widget.themeMode,
+            seedColorValue: widget.themeColorValue ?? widget.seedColorValue,
+            showTips: widget.showTips,
+            showKoreanHolidays: widget.showKoreanHolidays,
+            autoResetOnScheduleTime: widget.autoResetOnScheduleTime,
+            autoResetDaily: _localAutoResetDaily,
+            dailyResetTime: _localDailyResetTime,
+            scheduleNotificationsEnabled: _scheduleNotifsEnabled,
+            todoNotificationsEnabled: _todoNotifsEnabled,
+            isGoogleConnected: (SettingsScreen.googleEmailNotifier.value ?? '')
+                .trim()
+                .isNotEmpty,
+            isCalendarSyncEnabled:
+                SettingsScreen.googleCalendarSyncNotifier.value,
+            isTasksSyncEnabled: SettingsScreen.googleTasksSyncNotifier.value,
+            isDriveBackupEnabled: SettingsScreen.googleDriveSyncNotifier.value,
+            lastAuthError: GoogleSyncService.instance.lastAuthError,
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _BugReportDialog extends StatefulWidget {
+  final BugReportService service;
+  final ScaffoldMessengerState? messenger;
+  final Future<BugReportDraft> Function({
+    required String title,
+    required String description,
+    required bool includeBackupData,
+  }) buildDraft;
+
+  const _BugReportDialog({
+    required this.service,
+    required this.messenger,
+    required this.buildDraft,
+  });
+
+  @override
+  State<_BugReportDialog> createState() => _BugReportDialogState();
+}
+
+class _BugReportDialogState extends State<_BugReportDialog> {
+  final TextEditingController _titleController = TextEditingController();
+  final TextEditingController _descriptionController = TextEditingController();
+  bool _includeBackupData = false;
+  bool _isSending = false;
+  BugReportDraft? _previewDraft;
+
+  @override
+  void initState() {
+    super.initState();
+    widget
+        .buildDraft(
+          title: '',
+          description: '',
+          includeBackupData: false,
+        )
+        .then((draft) {
+      if (!mounted) return;
+      setState(() => _previewDraft = draft);
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.bug_report_outlined),
+          SizedBox(width: 8),
+          Text('버그 리포트 보내기'),
+        ],
+      ),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '받는 사람: ${widget.service.recipient}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('bug_report_title_field'),
+                controller: _titleController,
+                enabled: !_isSending,
+                decoration: const InputDecoration(
+                  labelText: '제목 요약 (선택)',
+                  hintText: '예: 캘린더 동기화 시 오류 발생',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('bug_report_description_field'),
+                controller: _descriptionController,
+                enabled: !_isSending,
+                maxLines: 4,
+                minLines: 3,
+                decoration: const InputDecoration(
+                  labelText: '증상 및 재현 방법',
+                  hintText: '발생한 문제와 재현 순서를 적어 주세요.',
+                  border: OutlineInputBorder(),
+                  alignLabelWithHint: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '자동 첨부 진단 정보',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    if (_previewDraft == null)
+                      const Text(
+                        '기기 및 앱 정보를 불러오는 중...',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      )
+                    else
+                      ..._previewDraft!.diagnosticSummaryLines.map(
+                        (line) => Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            '• $line',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '※ 이메일·인증 토큰 등 민감 정보는 제외됩니다.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                key: const ValueKey('bug_report_include_backup_checkbox'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _includeBackupData,
+                onChanged: _isSending
+                    ? null
+                    : (val) {
+                        setState(() => _includeBackupData = val ?? false);
+                      },
+                title: const Text(
+                  '일정·할 일·상황 백업 파일(.json) 함께 첨부',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: const Text(
+                  '개인 일정과 할 일 내용이 포함됩니다. 데이터 재현이 필요할 때만 선택해 주세요.',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSending ? null : () => Navigator.pop(context),
+          child: const Text('취소'),
+        ),
+        TextButton(
+          onPressed: _isSending
+              ? null
+              : () async {
+                  final draft = await widget.buildDraft(
+                    title: _titleController.text,
+                    description: _descriptionController.text,
+                    includeBackupData: _includeBackupData,
+                  );
+                  await Clipboard.setData(
+                    ClipboardData(text: draft.formattedClipboardText),
+                  );
+                  widget.messenger?.clearSnackBars();
+                  widget.messenger?.showSnackBar(
+                    const SnackBar(
+                      content: Text('버그 리포트 양식을 클립보드에 복사했습니다.'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
+          child: const Text('양식 복사'),
+        ),
+        FilledButton.icon(
+          key: const ValueKey('bug_report_send_button'),
+          onPressed: _isSending
+              ? null
+              : () async {
+                  setState(() => _isSending = true);
+                  final navigator = Navigator.of(context);
+                  bool popped = false;
+                  try {
+                    final draft = await widget.buildDraft(
+                      title: _titleController.text,
+                      description: _descriptionController.text,
+                      includeBackupData: _includeBackupData,
+                    );
+                    final result = await widget.service.sendBugReport(draft);
+                    if (mounted &&
+                        result.status != BugReportSendStatus.failed) {
+                      popped = true;
+                      navigator.pop();
+                    }
+                    widget.messenger?.clearSnackBars();
+                    widget.messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text(result.message),
+                        backgroundColor:
+                            result.status == BugReportSendStatus.failed
+                                ? Colors.redAccent
+                                : null,
+                        behavior: SnackBarBehavior.floating,
+                        duration: const Duration(seconds: 4),
+                      ),
+                    );
+                  } finally {
+                    if (!popped && mounted) {
+                      setState(() => _isSending = false);
+                    }
+                  }
+                },
+          icon: _isSending
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.mail_outline, size: 18),
+          label: const Text('메일 앱으로 보내기'),
+        ),
+      ],
     );
   }
 }

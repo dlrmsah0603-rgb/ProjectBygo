@@ -2,6 +2,7 @@ import 'services/notification_service.dart';
 // ignore_for_file: unused_field
 
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'models/schedule_model.dart';
@@ -11,11 +12,37 @@ import 'screens/calendar_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/situation_screen.dart';
 import 'screens/todo_screen.dart';
+import 'services/app_diagnostic_logger.dart';
 import 'services/google_sync_service.dart';
 import 'services/storage_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final previousFlutterOnError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    AppDiagnosticLogger.instance.record(
+      'FlutterError',
+      details.exception,
+      stackTrace: details.stack,
+    );
+    if (previousFlutterOnError != null) {
+      previousFlutterOnError(details);
+    } else {
+      FlutterError.presentError(details);
+    }
+  };
+  final previousPlatformOnError = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    AppDiagnosticLogger.instance.record(
+      'PlatformDispatcher',
+      error,
+      stackTrace: stack,
+    );
+    if (previousPlatformOnError != null) {
+      return previousPlatformOnError(error, stack);
+    }
+    return false;
+  };
   await NotificationService.instance.init();
   runApp(const BygoApp());
 }
@@ -54,6 +81,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   ThemeMode _themeMode = ThemeMode.system;
   int _seedColorValue = Colors.indigo.toARGB32();
   bool _showTips = true;
+  bool _showKoreanHolidays = true;
   bool _autoResetOnScheduleTime = true;
   bool _autoResetDaily = true;
   String _dailyResetTime = '00:00';
@@ -150,6 +178,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     final themeMode = await _storage.loadThemeMode();
     final seedColor = await _storage.loadSeedColor();
     final showTips = await _storage.loadShowTips();
+    final showKoreanHolidays = await _storage.loadShowKoreanHolidays();
     final autoReset = await _storage.loadAutoResetOnScheduleTime();
     final resetKeys = await _storage.loadResetExecutedKeys();
 
@@ -171,6 +200,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       _themeMode = themeMode;
       _seedColorValue = seedColor;
       _showTips = showTips;
+      _showKoreanHolidays = showKoreanHolidays;
       _autoResetOnScheduleTime = autoReset;
       _autoResetDaily = autoResetDaily;
       _dailyResetTime = dailyResetTime;
@@ -346,7 +376,9 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
           ),
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      AppDiagnosticLogger.instance
+          .record('GoogleSync.Calendar', e, stackTrace: st);
       if (!mounted) return;
       setState(() => _isSyncingCalendar = false);
       if (!silent) {
@@ -408,7 +440,9 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
           ),
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      AppDiagnosticLogger.instance
+          .record('GoogleSync.Tasks', e, stackTrace: st);
       if (!mounted) return;
       setState(() => _isSyncingTasks = false);
       if (!silent) {
@@ -1258,6 +1292,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                             situations: _situations,
                             todos: _todos,
                             showTips: _showTips,
+                            showHolidays: _showKoreanHolidays,
                             onSyncGoogleCalendar: () => _syncGoogleCalendar(silent: false),
                             onScheduleSavedOrUpdated:
                                 _handleScheduleSavedOrUpdated,
@@ -1326,8 +1361,14 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                           SettingsScreen(
                             themeMode: _themeMode,
                             seedColorValue: _seedColorValue,
+                            schedules: _schedules,
+                            situations: _situations,
+                            todos: _todos,
                             showTips: _showTips,
+                            showKoreanHolidays: _showKoreanHolidays,
                             autoResetOnScheduleTime: _autoResetOnScheduleTime,
+                            autoResetDaily: _autoResetDaily,
+                            dailyResetTime: _dailyResetTime,
                             showHomeWidgetPanel: _showHomeWidgetPanel,
                             onThemeModeChanged: (mode) {
                               setState(() => _themeMode = mode);
@@ -1341,9 +1382,17 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                               setState(() => _showTips = val);
                               _storage.saveShowTips(val);
                             },
+                            onShowKoreanHolidaysChanged: (val) {
+                              setState(() => _showKoreanHolidays = val);
+                              _storage.saveShowKoreanHolidays(val);
+                            },
                             onAutoResetChanged: (val) {
                               setState(() => _autoResetOnScheduleTime = val);
                               _storage.saveAutoResetOnScheduleTime(val);
+                            },
+                            onDailyResetTimeChanged: (val) {
+                              setState(() => _dailyResetTime = val);
+                              _storage.saveDailyResetTime(val);
                             },
                             onShowHomeWidgetPanelChanged: (val) {
                               setState(() => _showHomeWidgetPanel = val);

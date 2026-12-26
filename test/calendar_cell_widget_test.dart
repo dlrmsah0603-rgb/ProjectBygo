@@ -493,4 +493,80 @@ void main() {
       expect(find.text('준비 완료 🎉'), findsNothing);
     }
   });
+
+  testWidgets(
+      'Displays Korean holiday red text, cell label, and selected banner when enabled',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Widget buildHolidayScreen({required bool showHolidays}) => MaterialApp(
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+            useMaterial3: true,
+          ),
+          home: CalendarScreen(
+            key: UniqueKey(),
+            schedules: const [],
+            situations: const [],
+            showTips: false,
+            showHolidays: showHolidays,
+            initialFocusedDay: DateTime(2026, 3, 1),
+            onSchedulesChanged: (_) {},
+            onSituationsChanged: (_) {},
+          ),
+        );
+
+    await tester.pumpWidget(buildHolidayScreen(showHolidays: true));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final mar1Text = tester.widget<Text>(
+      find.byKey(const ValueKey('calendar_day_text_2026_3_1')),
+    );
+    expect(mar1Text.style?.color, const Color(0xFFD32F2F));
+
+    expect(
+      find.byKey(const ValueKey('calendar_holiday_text_2026_3_1')),
+      findsOneWidget,
+    );
+    expect(find.text('삼일절'), findsWidgets);
+    expect(
+      find.byKey(const ValueKey('calendar_holiday_text_2026_3_2')),
+      findsOneWidget,
+    );
+    expect(find.text('대체공휴일'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('selected_day_holiday_banner')),
+      findsOneWidget,
+    );
+
+    // Shrink drag to minimum height without RenderFlex overflow
+    final dragHandleFinder = find.byWidgetPredicate(
+      (w) =>
+          w is GestureDetector &&
+          w.behavior == HitTestBehavior.opaque &&
+          w.onVerticalDragUpdate != null &&
+          w.onVerticalDragEnd != null,
+    );
+    await tester.drag(dragHandleFinder, const Offset(0, -450));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Hide holidays when toggle is off
+    await tester.pumpWidget(buildHolidayScreen(showHolidays: false));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('calendar_holiday_text_2026_3_1')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('selected_day_holiday_banner')),
+      findsNothing,
+    );
+  });
 }
