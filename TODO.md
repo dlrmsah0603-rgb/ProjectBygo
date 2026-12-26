@@ -1,13 +1,14 @@
 # Project Bygo 개발 TODO 리스트
 
 > 출처: [Gemini Notebook: Project Bygo](https://gemini.google.com/notebook/251da4cf-9909-4026-a2d5-ba81124b46e7)  
-> 최종 갱신: 2026-12-27 (공휴일 표시 및 버그 리포트 자동 첨부/양식 기능 구현 완료)
+> 최종 갱신: 2026-12-27 (공휴일 표시, 버그 리포트, bygo 브랜딩·UI/성능 개편 완료 및 시작 화면 멈춤 버그 TODO 추가)
 
 ---
 
-## 🔥 Priority 1: High (데이터 정합성)
+## 🔥 Priority 1: High (핵심 버그 · 데이터 정합성)
 
-- *(남은 Priority 1 항목 없음 — 완료된 항목은 하단 `✅ 코드 확인으로 완료 판정된 항목` 참고)*
+- [ ] **가끔 시작 화면에서 넘어가지 않는 버그 수정**
+  - 앱 실행 시 스플래시(시작 화면)에서 간헐적으로 메인 화면으로 넘어가지 않고 멈추는 현상 원인 분석 및 수정 (`main()` 사전 초기화·`NotificationService.init()`/`SharedPreferences` 대기 경로 점검)
 
 ---
 
@@ -48,3 +49,4 @@
 - [x] **일정별 체크리스트 독립 진행도 분리 (상황 원본 연동 버그 수정)** (`Schedule.checkedItemIdsByDate`로 일정+날짜별 독립 체크 상태 저장, 상황 원본 실시간 템플릿 참조 및 바텀시트 체크/해제 전용 격리)
 - [x] **공휴일 표시 기능 추가** (`KoreanHolidayService` 오프라인 2020~2035 설/추석/부처님오신날·제헌절 2026+ 재지정·선거일/임시공휴일·대체공휴일 계산, `CalendarScreen` 빨간 날짜/셀 내 공휴일명/선택일 배너, `SettingsScreen` ON/OFF 토글 및 `StorageService` 영구 저장/백업 연동)
 - [x] **버그 리포트 메일용 자동 파일 첨부 / 포맷 작성 기능 추가** (`AppDiagnosticLogger` 민감 정보 마스킹 최근 50건 오류 수집, `BugReportService` 기기·앱·데이터 건수 진단 JSON 생성 및 선택적 백업 파일 첨부, `flutter_email_sender` → `share_plus` → 클립보드 복사 폴백, `SettingsScreen` 버그 리포트 다이얼로그 및 수신 이메일 `dlrmsah0603@gmail.com` 기본 지정)
+- [x] **`bygo` 리브랜딩·스플래시 화면, 테마 포인트 색상 강화 및 UX/성능 개선** (`e1b7d5a`: `A-2` Android Adaptive/iOS 런처 아이콘 및 앱명 `bygo`·캘린더 헤더 `일정`, Android 12+ 네이티브 스플래시 마크·하단 `bygo` 브랜딩 및 `runApp()` 전 테마 사전 로드로 초기 다크모드 깜빡임 제거, `AppTheme.build` 메모이제이션·전 탭 `AutomaticKeepAliveClientMixin`·`_syncHomeWidget` 중복 차단으로 탭 전환 지연 해결, 캘린더 미선택 셀 동일 RGB 투명 전환으로 날짜 선택 깜빡임 제거, 포인트 색상 8종 전면 반영(B&W 무채색 유지), `+` 다이얼로그 `autofocus` 제거 및 `resizeToAvoidBottomInset: false`)
