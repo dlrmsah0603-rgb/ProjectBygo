@@ -1,7 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/todo_model.dart';
 import '../services/google_sync_service.dart';
+import '../theme/app_theme.dart';
 import 'settings_screen.dart';
 
 class TodoScreen extends StatefulWidget {
@@ -26,7 +27,10 @@ class TodoScreen extends StatefulWidget {
   State<TodoScreen> createState() => _TodoScreenState();
 }
 
-class _TodoScreenState extends State<TodoScreen> {
+class _TodoScreenState extends State<TodoScreen>
+    with AutomaticKeepAliveClientMixin<TodoScreen> {
+  @override
+  bool get wantKeepAlive => true;
   static const List<String> _weekdayLabels = [
     '월',
     '화',
@@ -208,7 +212,6 @@ class _TodoScreenState extends State<TodoScreen> {
                     children: [
                       TextField(
                         controller: titleController,
-                        autofocus: existing == null,
                         decoration: const InputDecoration(
                           labelText: '할 일 제목 *',
                           border: OutlineInputBorder(),
@@ -704,153 +707,223 @@ class _TodoScreenState extends State<TodoScreen> {
         child: const Icon(Icons.delete_outline, color: Colors.white),
       ),
       onDismissed: (_) => _deleteTodo(todo),
-      child: Card(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: isOverdue
-                ? Colors.redAccent.withValues(alpha: 0.7)
-                : scheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: Builder(
+        builder: (context) {
+          final palette = context.bygoPalette;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(
-                leading: Checkbox(
-                  value: todo.isCompleted,
-                  onChanged: (val) {
-                    HapticFeedback.lightImpact();
-                    setState(() {
-                      todo.toggleCompleted(val ?? false, DateTime.now());
-                    });
-                    _notifyParent();
-                  },
-                ),
-                title: Row(
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Flexible(
-                      child: Text(
-                        todo.title,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          decoration: todo.isCompleted
-                              ? TextDecoration.lineThrough
-                              : null,
-                          color: todo.isCompleted
-                              ? Colors.grey
-                              : (isOverdue ? Colors.redAccent : null),
-                        ),
+                    ListTile(
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                    ),
-                    if (todo.googleTaskId != null) ...[
-                      const SizedBox(width: 6),
-                      Icon(
-                        Icons.cloud_done_outlined,
-                        size: 15,
-                        color: scheme.primary,
-                      ),
-                    ],
-                  ],
-                ),
-                subtitle: (todo.dueTime != null || todo.isRepeating || todo.hasReminder)
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            if (todo.dueTime != null)
-                              Text(
-                                '⏰ ${todo.dueTime}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: isOverdue
-                                      ? FontWeight.bold
-                                      : FontWeight.normal,
-                                  color: isOverdue ? Colors.redAccent : null,
-                                ),
-                              ),
-                            if (todo.hasReminder)
-                              Text(
-                                '🔔 ${todo.reminderSummaryText}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                            if (todo.isRepeating)
-                              Text(
-                                '🔁 ${todo.repeatSummaryText}',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                          ],
+                      leading: Checkbox(
+                        shape: const CircleBorder(),
+                        value: todo.isCompleted,
+                        activeColor: palette.inkPrimary,
+                        checkColor: palette.canvas,
+                        side: BorderSide(
+                          color: isOverdue
+                              ? palette.holidayRed
+                              : palette.inkMuted,
+                          width: 1.6,
                         ),
-                      )
-                    : null,
-                trailing: IconButton(
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  onPressed: () => _showTodoDialog(existing: todo),
-                ),
-                onTap: () => _showTodoDialog(existing: todo),
-              ),
-
-              // 세부 사항(Sub-tasks) 개별 체크 리스트 (모두 체크해도 상위 할 일은 별도 체크)
-              if (todo.hasSubItems)
-                Padding(
-                  padding:
-                      const EdgeInsets.only(left: 56, right: 16, bottom: 8),
-                  child: Column(
-                    children: todo.subItems.map((sub) {
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(6),
-                        onTap: () {
-                          HapticFeedback.selectionClick();
+                        onChanged: (val) {
+                          HapticFeedback.lightImpact();
                           setState(() {
-                            sub.isChecked = !sub.isChecked;
-                            todo.markUpdated();
+                            todo.toggleCompleted(val ?? false, DateTime.now());
                           });
                           _notifyParent();
                         },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Row(
-                            children: [
-                              Icon(
-                                sub.isChecked
-                                    ? Icons.check_box
-                                    : Icons.check_box_outline_blank,
-                                size: 18,
-                                color: sub.isChecked
-                                    ? scheme.primary
-                                    : Colors.grey,
+                      ),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              todo.title,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: todo.isCompleted
+                                    ? FontWeight.w400
+                                    : FontWeight.w600,
+                                decoration: todo.isCompleted
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                                color: todo.isCompleted
+                                    ? palette.inkMuted
+                                    : (isOverdue
+                                        ? palette.holidayRed
+                                        : palette.inkPrimary),
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  sub.name,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    decoration: sub.isChecked
-                                        ? TextDecoration.lineThrough
-                                        : null,
-                                    color: sub.isChecked ? Colors.grey : null,
-                                  ),
+                            ),
+                          ),
+                          if (todo.googleTaskId != null) ...[
+                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.cloud_done_outlined,
+                              size: 14,
+                              color: palette.inkMuted,
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: (todo.dueTime != null ||
+                              todo.isRepeating ||
+                              todo.hasReminder)
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (todo.dueTime != null)
+                                    Text(
+                                      '${todo.dueTime} 마감',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: isOverdue
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                        color: isOverdue
+                                            ? palette.holidayRed
+                                            : palette.inkSecondary,
+                                      ),
+                                    ),
+                                  if (todo.hasReminder &&
+                                      todo.reminderSummaryText != null)
+                                    Text(
+                                      todo.reminderSummaryText!,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: palette.inkMuted,
+                                      ),
+                                    ),
+                                  if (todo.isRepeating)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: scheme.primary
+                                            .withValues(alpha: 0.10),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.repeat,
+                                            size: 11,
+                                            color: scheme.primary,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            todo.repeatSummaryText,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: scheme.primary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            )
+                          : null,
+                      trailing: IconButton(
+                        icon: Icon(
+                          Icons.edit_outlined,
+                          size: 18,
+                          color: palette.inkMuted,
+                        ),
+                        onPressed: () => _showTodoDialog(existing: todo),
+                      ),
+                      onTap: () => _showTodoDialog(existing: todo),
+                    ),
+
+                    // 세부 사항(Sub-tasks) 개별 체크 리스트 (소프트 카드 박스)
+                    if (todo.hasSubItems)
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(56, 0, 12, 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.cardSurface,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          children: todo.subItems.map((sub) {
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  sub.isChecked = !sub.isChecked;
+                                  todo.markUpdated();
+                                });
+                                _notifyParent();
+                              },
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 3.5),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      sub.isChecked
+                                          ? Icons.check_box_rounded
+                                          : Icons.check_box_outline_blank_rounded,
+                                      size: 17,
+                                      color: sub.isChecked
+                                          ? palette.todoAccent
+                                          : palette.inkMuted,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        sub.name,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          decoration: sub.isChecked
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                          color: sub.isChecked
+                                              ? palette.inkMuted
+                                              : palette.inkSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
+                            );
+                          }).toList(),
                         ),
-                      );
-                    }).toList(),
-                  ),
+                      ),
+                  ],
                 ),
+              ),
+              Divider(
+                height: 1,
+                indent: 20,
+                endIndent: 20,
+                color: palette.subtleHairline,
+              ),
             ],
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -890,6 +963,8 @@ class _TodoScreenState extends State<TodoScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    final palette = context.bygoPalette;
     final now = DateTime.now();
     final scheme = Theme.of(context).colorScheme;
     final ongoingTodos =
@@ -910,17 +985,28 @@ class _TodoScreenState extends State<TodoScreen> {
               if (widget.showTips)
                 Container(
                   width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                  child: const Row(
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: palette.cardSurface,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
                     children: [
-                      Icon(Icons.swipe_outlined, size: 16),
-                      SizedBox(width: 8),
+                      Icon(
+                        Icons.swipe_outlined,
+                        size: 15,
+                        color: palette.inkMuted,
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           '팁: 할 일을 좌우로 밀면 삭제되며, 반복 할 일은 완료 후 다음 주기 하루 시작 시간에 자동으로 진행 중으로 복귀합니다.',
-                          style: TextStyle(fontSize: 12),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: palette.inkSecondary,
+                          ),
                         ),
                       ),
                     ],
@@ -928,45 +1014,47 @@ class _TodoScreenState extends State<TodoScreen> {
                 ),
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.only(bottom: 88),
+                  padding: const EdgeInsets.only(top: 6, bottom: 88),
                   children: [
-                    // --- [진행 중] 섹션 헤더 수정 ---
+                    // --- [진행 중] 섹션 헤더 ---
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+                      padding: const EdgeInsets.fromLTRB(20, 10, 16, 4),
                       child: Row(
                         children: [
-                          // 헤더 전체 영역 터치 가능하게 묶기
                           Expanded(
                             child: InkWell(
                               borderRadius: BorderRadius.circular(8),
                               onTap: () {
                                 HapticFeedback.selectionClick();
-                                setState(() => _isOngoingExpanded = !_isOngoingExpanded);
+                                setState(() =>
+                                    _isOngoingExpanded = !_isOngoingExpanded);
                               },
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 6),
                                 child: Row(
                                   children: [
                                     Text(
                                       '진행 중 (${ongoingTodos.length})',
-                                      style: const TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.bold,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: palette.inkPrimary,
                                       ),
                                     ),
                                     const Spacer(),
                                     Icon(
                                       _isOngoingExpanded
-                                          ? Icons.expand_less
-                                          : Icons.expand_more,
-                                      color: Colors.grey.shade700,
+                                          ? Icons.keyboard_arrow_up
+                                          : Icons.keyboard_arrow_down,
+                                      color: palette.inkMuted,
+                                      size: 20,
                                     ),
                                   ],
                                 ),
                               ),
                             ),
                           ),
-                          // 구글 태스크 동기화 버튼 (동기화 켜져 있을 때만 우측에 표시)
                           if (showSyncButton) ...[
                             const SizedBox(width: 4),
                             IconButton(
@@ -976,7 +1064,8 @@ class _TodoScreenState extends State<TodoScreen> {
                                   ? const SizedBox(
                                       width: 18,
                                       height: 18,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2),
                                     )
                                   : Icon(
                                       Icons.sync,
@@ -991,60 +1080,72 @@ class _TodoScreenState extends State<TodoScreen> {
 
                     if (_isOngoingExpanded)
                       if (ongoingTodos.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 28),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 28),
                           child: Center(
                             child: Text(
                               '진행 중인 할 일이 없습니다.',
-                              style: TextStyle(color: Colors.grey),
+                              style: TextStyle(color: palette.inkMuted),
                             ),
                           ),
                         )
                       else
                         ..._buildDateGroupedItems(ongoingTodos, now),
 
-                    const Divider(height: 24),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
+                      child: Divider(height: 1, color: palette.hairline),
+                    ),
 
-                    // --- [완료됨] 섹션 헤더 수정 ---
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _isCompletedExpanded = !_isCompletedExpanded);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                            child: Row(
-                              children: [
-                                Text(
-                                  '완료됨 (${completedTodos.length})',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                    // --- [완료됨] 섹션 헤더 ---
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 4,
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() =>
+                              _isCompletedExpanded = !_isCompletedExpanded);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              Text(
+                                '완료됨 (${completedTodos.length})',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.inkPrimary,
                                 ),
-                                const Spacer(),
-                                Icon(
-                                  _isCompletedExpanded
-                                      ? Icons.expand_less
-                                      : Icons.expand_more,
-                                  color: Colors.grey.shade700,
-                                ),
-                              ],
-                            ),
+                              ),
+                              const Spacer(),
+                              Icon(
+                                _isCompletedExpanded
+                                    ? Icons.keyboard_arrow_up
+                                    : Icons.keyboard_arrow_down,
+                                color: palette.inkMuted,
+                                size: 20,
+                              ),
+                            ],
                           ),
                         ),
                       ),
+                    ),
                     if (_isCompletedExpanded)
                       if (completedTodos.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                           child: Center(
                             child: Text(
                               '완료된 할 일이 없습니다.',
-                              style: TextStyle(color: Colors.grey),
+                              style: TextStyle(color: palette.inkMuted),
                             ),
                           ),
                         )
@@ -1055,10 +1156,11 @@ class _TodoScreenState extends State<TodoScreen> {
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
+          floatingActionButton: FloatingActionButton(
+            tooltip: '할 일 추가',
+            shape: const CircleBorder(),
             onPressed: () => _showTodoDialog(),
-            icon: const Icon(Icons.add_task),
-            label: const Text('할 일 추가'),
+            child: const Icon(Icons.add, size: 26),
           ),
         );
       },

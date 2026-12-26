@@ -1,4 +1,4 @@
-﻿import '../services/notification_service.dart';
+import '../services/notification_service.dart';
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../models/todo_model.dart';
@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/bug_report_service.dart';
 import '../services/google_sync_service.dart';
+import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
   final ThemeMode themeMode;
@@ -146,7 +147,10 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with AutomaticKeepAliveClientMixin<SettingsScreen> {
+  @override
+  bool get wantKeepAlive => true;
   // ignore: unused_field
   late bool _scheduleNotifsEnabled;
   late bool _todoNotifsEnabled;
@@ -806,9 +810,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _buildSectionGroup({
+    required BuildContext context,
+    required String title,
+    required List<Widget> children,
+  }) {
+    final palette = context.bygoPalette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+              color: palette.inkMuted,
+            ),
+          ),
+        ),
+        Material(
+          color: palette.cardSurface,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: children,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final effectiveColorValue = widget.themeColorValue ?? widget.seedColorValue;
+    final palette = context.bygoPalette;
 
     return ValueListenableBuilder<bool>(
       valueListenable: SettingsScreen.googleCalendarSyncNotifier,
@@ -831,16 +871,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     GoogleSyncService.instance.connectedEmail;
 
                 return ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
                   children: [
-                                        // --- 1. 외부 계정 연동 및 클라우드 백업 카드 ---
-                    Card(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
+                    // --- 1. GOOGLE 연동 ---
+                    _buildSectionGroup(
+                      context: context,
+                      title: 'GOOGLE 연동',
+                      children: [
+                        if (connectedEmail == null) ...[
                           Padding(
                             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                             child: Row(
@@ -851,12 +889,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   color: Theme.of(context).colorScheme.primary,
                                 ),
                                 const SizedBox(width: 8),
-                                const Expanded(
+                                Expanded(
                                   child: Text(
-                                    'Google 연동 및 클라우드 백업',
+                                    '캘린더 · 태스크 · 드라이브 백업',
                                     style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: palette.inkPrimary,
                                     ),
                                   ),
                                 ),
@@ -871,308 +910,383 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ],
                             ),
                           ),
-                          if (connectedEmail == null) ...[
-                            const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 16),
-                              child: Text(
-                                'Google 계정으로 로그인하면 캘린더·태스크 양방향 동기화 및 드라이브 자동 백업 기능을 사용할 수 있습니다.',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                              child: SizedBox(
-                                width: double.infinity,
-                                child: FilledButton.icon(
-                                  icon: const Icon(Icons.login_rounded, size: 18),
-                                  label: const Text(
-                                    'Google 계정으로 로그인',
-                                    style: TextStyle(fontWeight: FontWeight.bold),
-                                  ),
-                                  onPressed:
-                                      _isAuthBusy ? null : _handleGoogleSignIn,
-                                ),
-                              ),
-                            ),
-                          ] else ...[
-                            Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(16, 0, 12, 8),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Chip(
-                                        avatar: const Icon(
-                                          Icons.account_circle,
-                                          size: 18,
-                                        ),
-                                        label: Text(
-                                          connectedEmail,
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  TextButton.icon(
-                                    onPressed: _isAuthBusy
-                                        ? null
-                                        : _handleGoogleSignOut,
-                                    icon: const Icon(
-                                      Icons.logout_rounded,
-                                      size: 16,
-                                      color: Colors.redAccent,
-                                    ),
-                                    label: const Text(
-                                      '로그아웃',
-                                      style: TextStyle(
-                                        color: Colors.redAccent,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const Divider(height: 1),
-                            SwitchListTile(
-                              secondary:
-                                  const Icon(Icons.calendar_month_outlined),
-                              title: const Text(
-                                'Google 캘린더 연동',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                              subtitle: const Text(
-                                '일정·반복(RRULE)·상황/태그 메타데이터를 양방향 동기화하며, 활성화 시 캘린더 화면 상단에 동기화 버튼이 표시됩니다.',
-                              ),
-                              value: calSynced,
-                              onChanged: _isAuthBusy
-                                  ? null
-                                  : _handleCalendarSyncToggle,
-                            ),
-                            const Divider(height: 1),
-                            SwitchListTile(
-                              secondary: const Icon(Icons.task_alt_outlined),
-                              title: const Text(
-                                'Google 태스크 연동',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                              subtitle: const Text(
-                                '기본 할 일 목록(@default)과 시간·세부항목(Notes)을 양방향 동기화하며, 활성화 시 할 일 화면 상단에 동기화 버튼이 표시됩니다.',
-                              ),
-                              value: taskSynced,
-                              onChanged:
-                                  _isAuthBusy ? null : _handleTasksSyncToggle,
-                            ),
-                            const Divider(height: 1),
-                            ValueListenableBuilder<bool>(
-                              valueListenable:
-                                  SettingsScreen.googleDriveSyncNotifier,
-                              builder: (ctx, driveSynced, _) => Column(
-                                children: [
-                                  SwitchListTile(
-                                    secondary: const Icon(
-                                        Icons.add_to_drive_outlined),
-                                    title: const Text(
-                                      'Google 드라이브 자동 백업',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold),
-                                    ),
-                                    subtitle: const Text(
-                                      '드라이브 숨김 앱폴더에 매일 1회 안전하게 백업합니다 (최신 5개 버전 보관).',
-                                    ),
-                                    value: driveSynced,
-                                    onChanged: _isAuthBusy
-                                        ? null
-                                        : _handleDriveBackupToggle,
-                                  ),
-                                  if (driveSynced)
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                          16, 4, 16, 12),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: OutlinedButton.icon(
-                                              icon: const Icon(
-                                                  Icons.cloud_upload_outlined,
-                                                  size: 18),
-                                              label:
-                                                  const Text('지금 드라이브에 백업'),
-                                              onPressed: _isAuthBusy
-                                                  ? null
-                                                  : _handleManualDriveBackup,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: OutlinedButton.icon(
-                                              icon: const Icon(
-                                                  Icons.history_outlined,
-                                                  size: 18),
-                                              label: const Text('드라이브에서 복원'),
-                                              onPressed: _isAuthBusy
-                                                  ? null
-                                                  : _handleRestoreFromDriveDialog,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // --- 2. 화면 모드 카드 ---
-                    Card(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '화면 모드',
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Text(
+                              'Google 계정으로 로그인하면 캘린더·태스크 양방향 동기화 및 드라이브 자동 백업 기능을 사용할 수 있습니다.',
                               style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
+                                fontSize: 12.5,
+                                color: palette.inkSecondary,
                               ),
                             ),
-                            const SizedBox(height: 12),
-                            SegmentedButton<ThemeMode>(
-                              segments: const [
-                                ButtonSegment(
-                                  value: ThemeMode.system,
-                                  icon: Icon(Icons.brightness_auto),
-                                  label: Text('시스템'),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                icon: const Icon(Icons.login_rounded, size: 18),
+                                label: const Text(
+                                  'Google 계정으로 로그인',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
                                 ),
-                                ButtonSegment(
-                                  value: ThemeMode.light,
-                                  icon: Icon(Icons.light_mode),
-                                  label: Text('라이트'),
+                                onPressed:
+                                    _isAuthBusy ? null : _handleGoogleSignIn,
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        connectedEmail,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: palette.inkPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '캘린더 · 태스크 · 드라이브 자동 백업',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: palette.inkMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                ButtonSegment(
-                                  value: ThemeMode.dark,
-                                  icon: Icon(Icons.dark_mode),
-                                  label: Text('다크'),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: palette.todoBg,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    '연동됨',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: palette.todoAccent,
+                                    ),
+                                  ),
+                                ),
+                                if (_isAuthBusy) ...[
+                                  const SizedBox(width: 8),
+                                  const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ],
+                                TextButton(
+                                  onPressed:
+                                      _isAuthBusy ? null : _handleGoogleSignOut,
+                                  child: const Text(
+                                    '로그아웃',
+                                    style: TextStyle(
+                                      color: Colors.redAccent,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
                               ],
-                              selected: {widget.themeMode},
-                              onSelectionChanged: (selection) {
-                                HapticFeedback.selectionClick();
-                                final mode = selection.first;
-                                widget.onThemeModeChanged?.call(mode);
-                                widget.onDarkModeChanged
-                                    ?.call(mode == ThemeMode.dark);
-                              },
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // --- 3. 앱 테마 색상 카드 ---
-                    Card(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '앱 테마 색상',
+                          ),
+                          Divider(height: 1, color: palette.hairline),
+                          SwitchListTile(
+                            secondary:
+                                const Icon(Icons.calendar_month_outlined),
+                            title: const Text(
+                              'Google 캘린더 연동',
                               style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 10,
-                              runSpacing: 10,
-                              children: _themeColorOptions.map((entry) {
-                                final label = entry.key;
-                                final colorVal = entry.value;
-                                final isSelected =
-                                    effectiveColorValue == colorVal;
-                                final isBW = colorVal ==
-                                    SettingsScreen.blackAndWhiteColorValue;
-
-                                return ChoiceChip(
-                                  avatar: isBW
-                                      ? Container(
-                                          width: 18,
-                                          height: 18,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            border:
-                                                Border.all(color: Colors.grey),
-                                            gradient: const LinearGradient(
-                                              colors: [
-                                                Colors.black,
-                                                Colors.white
-                                              ],
-                                              stops: [0.5, 0.5],
-                                            ),
-                                          ),
-                                        )
-                                      : CircleAvatar(
-                                          backgroundColor: Color(colorVal),
-                                          radius: 9,
-                                        ),
-                                  label: Text(label),
-                                  selected: isSelected,
-                                  onSelected: (_) {
-                                    HapticFeedback.selectionClick();
-                                    widget.onSeedColorChanged?.call(colorVal);
-                                    widget.onThemeColorChanged?.call(colorVal);
-                                  },
-                                );
-                              }).toList(),
+                            subtitle: const Text(
+                              '일정·반복(RRULE)·상황/태그 메타데이터 양방향 동기화',
+                              style: TextStyle(fontSize: 11.5),
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // --- 4. 하루 시작 시간 및 자동 초기화 설정 카드 ---
-                    Card(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        children: [
-                          ListTile(
-                            leading: const Icon(Icons.wb_twilight_outlined),
+                            value: calSynced,
+                            onChanged: _isAuthBusy
+                                ? null
+                                : _handleCalendarSyncToggle,
+                          ),
+                          Divider(height: 1, color: palette.hairline),
+                          SwitchListTile(
+                            secondary: const Icon(Icons.task_alt_outlined),
                             title: const Text(
-                              '하루 시작 시간 (일괄 초기화 기준 시각)',
-                              style: TextStyle(fontWeight: FontWeight.bold),
+                              'Google 태스크 연동',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             subtitle: const Text(
-                              '매일 상황 체크리스트 일괄 리셋 및 완료된 반복 할 일의 재활성화 기준 시각입니다.',
+                              '기본 할 일 목록(@default)과 시간·세부항목 양방향 동기화',
+                              style: TextStyle(fontSize: 11.5),
                             ),
-                            trailing: DropdownButton<String>(
+                            value: taskSynced,
+                            onChanged:
+                                _isAuthBusy ? null : _handleTasksSyncToggle,
+                          ),
+                          Divider(height: 1, color: palette.hairline),
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                SettingsScreen.googleDriveSyncNotifier,
+                            builder: (ctx, driveSynced, _) => Column(
+                              children: [
+                                SwitchListTile(
+                                  secondary: const Icon(
+                                      Icons.add_to_drive_outlined),
+                                  title: const Text(
+                                    'Google 드라이브 자동 백업',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  subtitle: const Text(
+                                    '드라이브 숨김 앱폴더에 매일 1회 자동 백업 (최신 5개)',
+                                    style: TextStyle(fontSize: 11.5),
+                                  ),
+                                  value: driveSynced,
+                                  onChanged: _isAuthBusy
+                                      ? null
+                                      : _handleDriveBackupToggle,
+                                ),
+                                if (driveSynced)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        16, 4, 16, 12),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            icon: const Icon(
+                                                Icons.cloud_upload_outlined,
+                                                size: 18),
+                                            label:
+                                                const Text('지금 드라이브에 백업'),
+                                            onPressed: _isAuthBusy
+                                                ? null
+                                                : _handleManualDriveBackup,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            icon: const Icon(
+                                                Icons.history_outlined,
+                                                size: 18),
+                                            label: const Text('드라이브에서 복원'),
+                                            onPressed: _isAuthBusy
+                                                ? null
+                                                : _handleRestoreFromDriveDialog,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    // --- 2. 화면 및 테마 ---
+                    _buildSectionGroup(
+                      context: context,
+                      title: '화면 및 테마',
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '화면 모드',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.inkPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: SegmentedButton<ThemeMode>(
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: ThemeMode.system,
+                                      icon: Icon(Icons.brightness_auto, size: 16),
+                                      label: Text('시스템'),
+                                    ),
+                                    ButtonSegment(
+                                      value: ThemeMode.light,
+                                      icon: Icon(Icons.light_mode, size: 16),
+                                      label: Text('라이트'),
+                                    ),
+                                    ButtonSegment(
+                                      value: ThemeMode.dark,
+                                      icon: Icon(Icons.dark_mode, size: 16),
+                                      label: Text('다크'),
+                                    ),
+                                  ],
+                                  selected: {widget.themeMode},
+                                  onSelectionChanged: (selection) {
+                                    HapticFeedback.selectionClick();
+                                    final mode = selection.first;
+                                    widget.onThemeModeChanged?.call(mode);
+                                    widget.onDarkModeChanged
+                                        ?.call(mode == ThemeMode.dark);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '포인트 색상',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.inkPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: _themeColorOptions.map((entry) {
+                                  final label = entry.key;
+                                  final colorVal = entry.value;
+                                  final isSelected =
+                                      effectiveColorValue == colorVal;
+                                  final isBW = colorVal ==
+                                      SettingsScreen.blackAndWhiteColorValue;
+                                  final scheme = Theme.of(context).colorScheme;
+
+                                  return ChoiceChip(
+                                    showCheckmark: false,
+                                    side: BorderSide.none,
+                                    shape: const StadiumBorder(),
+                                    backgroundColor: palette.subtleSurface,
+                                    selectedColor: scheme.primary,
+                                    labelStyle: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: isSelected
+                                          ? scheme.onPrimary
+                                          : palette.inkSecondary,
+                                    ),
+                                    avatar: isBW
+                                        ? Container(
+                                            width: 16,
+                                            height: 16,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: isSelected
+                                                    ? scheme.onPrimary
+                                                    : Colors.grey,
+                                              ),
+                                              gradient: const LinearGradient(
+                                                colors: [
+                                                  Colors.black,
+                                                  Colors.white
+                                                ],
+                                                stops: [0.5, 0.5],
+                                              ),
+                                            ),
+                                          )
+                                        : isSelected
+                                            ? Container(
+                                                width: 16,
+                                                height: 16,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: Color(colorVal),
+                                                  border: Border.all(
+                                                    color: scheme.onPrimary,
+                                                    width: 1.5,
+                                                  ),
+                                                ),
+                                              )
+                                            : CircleAvatar(
+                                                backgroundColor:
+                                                    Color(colorVal),
+                                                radius: 8,
+                                              ),
+                                    label: Text(label),
+                                    selected: isSelected,
+                                    onSelected: (_) {
+                                      HapticFeedback.selectionClick();
+                                      widget.onSeedColorChanged?.call(colorVal);
+                                      widget.onThemeColorChanged
+                                          ?.call(colorVal);
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    // --- 3. 캘린더 · 일반 ---
+                    _buildSectionGroup(
+                      context: context,
+                      title: '캘린더 · 일반',
+                      children: [
+                        ListTile(
+                          title: const Text(
+                            '하루 시작 시간',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            '매일 상황 체크리스트 일괄 리셋 및 반복 할 일 재활성화 기준 시각',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
                               value: _hourOptions.contains(_localDailyResetTime)
                                   ? _localDailyResetTime
-                                  : '05:00',
+                                  : '00:00',
                               onChanged: (val) async {
                                 if (val == null) return;
                                 HapticFeedback.selectionClick();
@@ -1194,299 +1308,252 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   .toList(),
                             ),
                           ),
-                          const Divider(height: 1),
-                          /*
-                          SwitchListTile(
-                            title: Text(
-                              '매일 하루 시작 시간($_localDailyResetTime)에 전체 상황 체크리스트 초기화',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        SwitchListTile(
+                          title: const Text(
+                            '화면 상단 사용 팁 표시',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
                             ),
-                            subtitle: const Text(
-                              '일정 유무와 관계없이 매일 지정된 하루 시작 시간이 지나면 모든 상황 체크리스트를 일괄 리셋합니다.',
-                            ),
-                            value: _localAutoResetDaily,
-                            onChanged: (val) async {
-                              HapticFeedback.selectionClick();
-                              setState(() => _localAutoResetDaily = val);
-                              widget.onAutoResetDailyChanged?.call(val);
-                              try {
-                                final prefs =
-                                    await SharedPreferences.getInstance();
-                                await prefs.setBool(
-                                    SettingsScreen.prefKeyAutoResetDaily, val);
-                              } catch (_) {}
-                            },
                           ),
-                          const Divider(height: 1),
-                          */
-                          /*
-                          SwitchListTile(
-                            title: const Text(
-                              '일정 시간 정각에 체크리스트 자동 초기화',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            subtitle: const Text(
-                              '해당 일정 시간이 되면 체크 여부에 관계없이 연결된 체크리스트를 초기 상태로 리셋합니다.',
-                            ),
-                            value: widget.autoResetOnScheduleTime,
-                            onChanged: (val) {
-                              HapticFeedback.selectionClick();
-                              widget.onAutoResetChanged?.call(val);
-                            },
+                          subtitle: const Text(
+                            '캘린더 및 체크리스트 화면 상단의 조작 안내 팁 표시',
+                            style: TextStyle(fontSize: 11.5),
                           ),
-                          const Divider(height: 1),
-                          */
-                          /*
-                          SwitchListTile(
-                            title: const Text(
-                              '홈 화면 위젯 패널 표시',
-                              style: TextStyle(fontWeight: FontWeight.bold),
+                          value: widget.showTips,
+                          onChanged: (val) {
+                            HapticFeedback.selectionClick();
+                            widget.onShowTipsChanged(val);
+                          },
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        SwitchListTile(
+                          key: const ValueKey(
+                              'settings_korean_holidays_switch'),
+                          title: const Text(
+                            '대한민국 공휴일 표시',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
                             ),
-                            subtitle: const Text(
-                              '준비시간 ~ 일정 시간 내의 공유 체크리스트 위젯을 화면 상단에 고정 표시합니다.',
-                            ),
-                            value: widget.showHomeWidgetPanel,
-                            onChanged: (val) {
-                              HapticFeedback.selectionClick();
-                              widget.onShowHomeWidgetPanelChanged?.call(val);
-                            },
                           ),
-                          const Divider(height: 1),
-                          */
-                          SwitchListTile(
-                            title: const Text(
-                              '화면 상단 사용 팁 표시',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            subtitle: const Text(
-                              '캘린더 및 체크리스트 화면 상단의 조작 안내 팁을 표시합니다.',
-                            ),
-                            value: widget.showTips,
-                            onChanged: (val) {
-                              HapticFeedback.selectionClick();
-                              widget.onShowTipsChanged(val);
-                            },
+                          subtitle: const Text(
+                            '법정공휴일 및 대체공휴일을 빨간색으로 표시',
+                            style: TextStyle(fontSize: 11.5),
                           ),
-                          const Divider(height: 1),
-                          SwitchListTile(
-                            key: const ValueKey(
-                                'settings_korean_holidays_switch'),
-                            title: const Text(
-                              '대한민국 공휴일 표시',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            subtitle: const Text(
-                              '캘린더에 대한민국 법정공휴일 및 대체공휴일을 빨간색으로 표시합니다.',
-                            ),
-                            value: widget.showKoreanHolidays,
-                            onChanged: (val) {
-                              HapticFeedback.selectionClick();
-                              widget.onShowKoreanHolidaysChanged?.call(val);
-                            },
-                          ),
-                        ],
-                      ),
+                          value: widget.showKoreanHolidays,
+                          onChanged: (val) {
+                            HapticFeedback.selectionClick();
+                            widget.onShowKoreanHolidaysChanged?.call(val);
+                          },
+                        ),
+                      ],
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 20),
 
-                    // --- 푸시 알림 설정 카드 ---
-                    Card(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        children: [
-                          SwitchListTile(
-                            title: const Text(
-                              '일정 준비시간 알림',
-                              style: TextStyle(fontWeight: FontWeight.bold),
+                    // --- 4. 알림 ---
+                    _buildSectionGroup(
+                      context: context,
+                      title: '알림',
+                      children: [
+                        SwitchListTile(
+                          title: const Text(
+                            '일정 준비시간 알림',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
                             ),
-                            subtitle: const Text(
-                              '설정된 준비시간에 맞춰 상태 표시줄로 푸시 알림을 수신합니다.',
-                            ),
-                            value: _scheduleNotifsEnabled,
-                            onChanged: (val) async {
-                              HapticFeedback.selectionClick();                              if (val) {
-                                final granted = await NotificationService
-                                    .instance
-                                    .requestPermissions();
-                                if (!granted && context.mounted) {
-                                  ScaffoldMessenger.of(context).clearSnackBars();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        '알림 권한이 허용되지 않았습니다. 휴대폰 설정에서 알림 권한을 확인해 주세요.',
-                                      ),
-                                      behavior: SnackBarBehavior.floating,
+                          ),
+                          subtitle: const Text(
+                            '설정된 준비시간에 맞춰 푸시 알림 수신',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          value: _scheduleNotifsEnabled,
+                          onChanged: (val) async {
+                            HapticFeedback.selectionClick();
+                            if (val) {
+                              final granted = await NotificationService.instance
+                                  .requestPermissions();
+                              if (!granted && context.mounted) {
+                                ScaffoldMessenger.of(context).clearSnackBars();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      '알림 권한이 허용되지 않았습니다. 휴대폰 설정에서 알림 권한을 확인해 주세요.',
                                     ),
-                                  );
-                                }
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
                               }
-                              setState(() => _scheduleNotifsEnabled = val);
-                              await NotificationService.instance
-                                  .setScheduleNotificationsEnabled(
-                                val,
-                                widget.schedules,
-                                situations: {
-                                  for (var s in widget.situations) s.name: s
-                                },
-                              );
-                            },
+                            }
+                            setState(() => _scheduleNotifsEnabled = val);
+                            await NotificationService.instance
+                                .setScheduleNotificationsEnabled(
+                              val,
+                              widget.schedules,
+                              situations: {
+                                for (var s in widget.situations) s.name: s
+                              },
+                            );
+                          },
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        SwitchListTile(
+                          title: const Text(
+                            '할 일(Todo) 알림',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                          const Divider(height: 1),
-                          SwitchListTile(
-                            title: const Text(
-                              '할 일(Todo) 알림',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            subtitle: const Text(
-                              '할 일 마감 전 설정된 알림 시간에 맞춰 상태 표시줄로 푸시 알림을 수신합니다.',
-                            ),
-                            value: _todoNotifsEnabled,
-                            onChanged: (val) async {
-                              HapticFeedback.selectionClick();                              if (val) {
-                                final granted = await NotificationService
-                                    .instance
-                                    .requestPermissions();
-                                if (!granted && context.mounted) {
-                                  ScaffoldMessenger.of(context).clearSnackBars();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        '알림 권한이 허용되지 않았습니다. 휴대폰 설정에서 알림 권한을 확인해 주세요.',
-                                      ),
-                                      behavior: SnackBarBehavior.floating,
+                          subtitle: const Text(
+                            '마감 전 설정된 알림 시간에 맞춰 푸시 알림 수신',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          value: _todoNotifsEnabled,
+                          onChanged: (val) async {
+                            HapticFeedback.selectionClick();
+                            if (val) {
+                              final granted = await NotificationService.instance
+                                  .requestPermissions();
+                              if (!granted && context.mounted) {
+                                ScaffoldMessenger.of(context).clearSnackBars();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      '알림 권한이 허용되지 않았습니다. 휴대폰 설정에서 알림 권한을 확인해 주세요.',
                                     ),
-                                  );
-                                }
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
                               }
-                              setState(() => _todoNotifsEnabled = val);
-                              await NotificationService.instance
-                                  .setTodoNotificationsEnabled(
-                                val,
-                                widget.todos,
-                              );
-                            },
-                          ),
-                        ],
-                      ),
+                            }
+                            setState(() => _todoNotifsEnabled = val);
+                            await NotificationService.instance
+                                .setTodoNotificationsEnabled(
+                              val,
+                              widget.todos,
+                            );
+                          },
+                        ),
+                      ],
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 20),
 
-                    // --- 5. 데이터 백업 및 관리 (.json 파일 저장/복원) ---
-                    Card(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-                            child: Text(
-                              '데이터 백업 및 관리 (.json 파일)',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          if (widget.onExportBackup != null)
-                            ListTile(
-                              leading: Icon(
-                                Icons.download_outlined,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              title: const Text(
-                                '백업 파일 저장 (내보내기)',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: const Text(
-                                '다운로드 폴더에 bygo_backup_YYYYMMDD_HHmmss.json 파일로 저장합니다.',
-                              ),
-                              onTap: () => _handleExportBackupTap(context),
-                            ),
-                          if (widget.onImportBackup != null) ...[
-                            const Divider(height: 1),
-                            ListTile(
-                              leading: Icon(
-                                Icons.folder_open_outlined,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              title: const Text(
-                                '백업 파일 불러오기 (복원)',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              subtitle: const Text(
-                                '파일 탐색기에서 저장해 둔 .json 백업 파일을 선택하여 복구합니다.',
-                              ),
-                              onTap: () => _handleImportBackupTap(context),
-                            ),
-                          ],
-                          if (widget.onResetData != null ||
-                              widget.onClearAllData != null) ...[
-                            const Divider(height: 1),
-                            ListTile(
-                              leading: const Icon(
-                                Icons.restore_outlined,
-                                color: Colors.redAccent,
-                              ),
-                              title: const Text(
-                                '전체 일정·할 일·체크리스트 초기화',
-                                style: TextStyle(
-                                  color: Colors.redAccent,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              subtitle:
-                                  const Text('초기 기본 데이터 상태로 되돌립니다.'),
-                              onTap: () => _confirmResetDialog(context),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // --- 6. 지원 및 피드백 (버그 리포트) ---
-                    Card(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-                            child: Text(
-                              '지원 및 피드백',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
+                    // --- 5. 데이터 백업 및 관리 ---
+                    _buildSectionGroup(
+                      context: context,
+                      title: '데이터 백업 및 관리',
+                      children: [
+                        if (widget.onExportBackup != null)
                           ListTile(
-                            key: const ValueKey('settings_bug_report_tile'),
                             leading: Icon(
-                              Icons.bug_report_outlined,
+                              Icons.download_outlined,
                               color: Theme.of(context).colorScheme.primary,
                             ),
                             title: const Text(
-                              '버그 리포트 보내기',
-                              style: TextStyle(fontWeight: FontWeight.w600),
+                              '백업 파일 저장 (내보내기)',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             subtitle: const Text(
-                              '기기·진단 정보 파일과 양식을 자동 작성해 개발자에게 메일로 보냅니다.',
+                              'bygo_backup_YYYYMMDD_HHmmss.json으로 저장',
+                              style: TextStyle(fontSize: 11.5),
                             ),
-                            onTap: () => _showBugReportDialog(context),
+                            trailing: Icon(
+                              Icons.chevron_right,
+                              color: palette.inkMuted,
+                            ),
+                            onTap: () => _handleExportBackupTap(context),
+                          ),
+                        if (widget.onImportBackup != null) ...[
+                          Divider(height: 1, color: palette.hairline),
+                          ListTile(
+                            leading: Icon(
+                              Icons.folder_open_outlined,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            title: const Text(
+                              '백업 파일 불러오기 (복원)',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              '저장해 둔 .json 백업 파일을 선택하여 복구',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                            trailing: Icon(
+                              Icons.chevron_right,
+                              color: palette.inkMuted,
+                            ),
+                            onTap: () => _handleImportBackupTap(context),
                           ),
                         ],
-                      ),
+                        if (widget.onResetData != null ||
+                            widget.onClearAllData != null) ...[
+                          Divider(height: 1, color: palette.hairline),
+                          ListTile(
+                            leading: const Icon(
+                              Icons.restore_outlined,
+                              color: Colors.redAccent,
+                            ),
+                            title: const Text(
+                              '전체 일정·할 일·체크리스트 초기화',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Colors.redAccent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              '초기 기본 데이터 상태로 되돌립니다.',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                            onTap: () => _confirmResetDialog(context),
+                          ),
+                        ],
+                      ],
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    // --- 6. 지원 및 피드백 ---
+                    _buildSectionGroup(
+                      context: context,
+                      title: '지원 및 피드백',
+                      children: [
+                        ListTile(
+                          key: const ValueKey('settings_bug_report_tile'),
+                          leading: Icon(
+                            Icons.bug_report_outlined,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          title: const Text(
+                            '버그 리포트 보내기',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            '진단 정보 파일 자동 첨부 · 메일 양식 작성',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: Icon(
+                            Icons.chevron_right,
+                            color: palette.inkMuted,
+                          ),
+                          onTap: () => _showBugReportDialog(context),
+                        ),
+                      ],
                     ),
                   ],
                 );

@@ -569,4 +569,104 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+      'Unselected calendar cells match selected RGB with alpha 0 and omit non-uniform border with borderRadius',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+          useMaterial3: true,
+        ),
+        home: CalendarScreen(
+          schedules: const [],
+          situations: const [],
+          showTips: false,
+          showHolidays: true,
+          initialFocusedDay: DateTime(2026, 3, 2),
+          onSchedulesChanged: (_) {},
+          onSituationsChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Non-holiday selected (Mar 2 is substitute holiday, pick Mar 10 non-holiday and Mar 11 unselected)
+    await tester.tap(find.byKey(const ValueKey('calendar_day_text_2026_3_10')));
+    await tester.pumpAndSettle();
+
+    final selectedContainer = tester.widget<AnimatedContainer>(
+      find.byKey(const ValueKey('calendar_cell_2026_3_10')),
+    );
+    final unselectedContainer = tester.widget<AnimatedContainer>(
+      find.byKey(const ValueKey('calendar_cell_2026_3_11')),
+    );
+
+    final selectedDeco = selectedContainer.decoration as BoxDecoration;
+    final unselectedDeco = unselectedContainer.decoration as BoxDecoration;
+    final selectedColor = selectedDeco.color!;
+    final unselectedColor = unselectedDeco.color!;
+
+    expect(unselectedColor.a, 0.0);
+    expect(unselectedColor.r, closeTo(selectedColor.r, 0.001));
+    expect(unselectedColor.g, closeTo(selectedColor.g, 0.001));
+    expect(unselectedColor.b, closeTo(selectedColor.b, 0.001));
+
+    // Non-today cell with borderRadius must not carry a non-uniform border
+    if (unselectedDeco.border != null) {
+      expect(unselectedDeco.border!.isUniform, isTrue);
+    }
+    if (selectedDeco.border != null) {
+      expect(selectedDeco.border!.isUniform, isTrue);
+    }
+
+    // Holiday unselected cell uses holidayBg RGB with alpha 0
+    await tester.tap(find.byKey(const ValueKey('calendar_day_text_2026_3_1')));
+    await tester.pumpAndSettle();
+    final mar1Selected = (tester
+            .widget<AnimatedContainer>(
+                find.byKey(const ValueKey('calendar_cell_2026_3_1')))
+            .decoration as BoxDecoration)
+        .color!;
+    final mar2Unselected = (tester
+            .widget<AnimatedContainer>(
+                find.byKey(const ValueKey('calendar_cell_2026_3_2')))
+            .decoration as BoxDecoration)
+        .color!;
+    expect(mar2Unselected.a, 0.0);
+    expect(mar2Unselected.r, closeTo(mar1Selected.r, 0.001));
+    expect(mar2Unselected.g, closeTo(mar1Selected.g, 0.001));
+    expect(mar2Unselected.b, closeTo(mar1Selected.b, 0.001));
+  });
+
+  testWidgets(
+      'CalendarScreen disables resizeToAvoidBottomInset and add dialog does not autofocus keyboard',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(buildTestApp(const []));
+    await tester.pumpAndSettle();
+
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.resizeToAvoidBottomInset, isFalse);
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    final titleField = tester.widget<TextField>(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == '일정 이름 *',
+      ),
+    );
+    expect(titleField.autofocus, isFalse);
+  });
 }

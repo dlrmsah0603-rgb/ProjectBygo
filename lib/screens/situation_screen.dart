@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
+import '../theme/app_theme.dart';
 
 class SituationScreen extends StatefulWidget {
   final List<Situation> situations;
@@ -31,7 +32,10 @@ class SituationScreen extends StatefulWidget {
   State<SituationScreen> createState() => _SituationScreenState();
 }
 
-class _SituationScreenState extends State<SituationScreen> {
+class _SituationScreenState extends State<SituationScreen>
+    with AutomaticKeepAliveClientMixin<SituationScreen> {
+  @override
+  bool get wantKeepAlive => true;
   String? _internalSelectedSituationId;
 
   // 다중 선택 및 순서 변경 모드 상태
@@ -463,7 +467,6 @@ class _SituationScreenState extends State<SituationScreen> {
                   children: [
                     TextField(
                       controller: nameController,
-                      autofocus: existing == null,
                       decoration: const InputDecoration(
                         labelText: '상황 이름',
                         border: OutlineInputBorder(),
@@ -612,7 +615,6 @@ class _SituationScreenState extends State<SituationScreen> {
         title: Text(existing == null ? '체크리스트 항목 추가' : '항목 이름 수정'),
         content: TextField(
           controller: controller,
-          autofocus: true,
           decoration: const InputDecoration(
             labelText: '항목 이름',
             border: OutlineInputBorder(),
@@ -678,27 +680,21 @@ class _SituationScreenState extends State<SituationScreen> {
     final isFilled =
         _isMultiSelectMode ? isMultiSelected : isSelected;
 
+    final palette = context.bygoPalette;
+    final bgColor = isFilled ? palette.inkPrimary : palette.subtleSurface;
+    final fgColor = isFilled ? palette.canvas : palette.inkSecondary;
+    final dotColor = isComplete ? palette.todoAccent : situation.color;
+
     return Material(
-      color: isFilled
-          ? effectiveColor
-          : effectiveColor.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(14),
-      elevation: (isFilled || isFeedback) ? 4 : 0,
+      color: bgColor,
+      borderRadius: BorderRadius.circular(999),
+      elevation: isFeedback ? 4 : 0,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 160),
-        child: Container(
+        child: Padding(
           padding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 10,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isFilled
-                  ? effectiveColor
-                  : effectiveColor.withValues(alpha: 0.4),
-              width: 1.5,
-            ),
+            horizontal: 13,
+            vertical: 8,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -708,17 +704,20 @@ class _SituationScreenState extends State<SituationScreen> {
                   isMultiSelected
                       ? Icons.check_circle
                       : Icons.radio_button_unchecked,
-                  size: 18,
-                  color: isFilled ? Colors.white : effectiveColor,
+                  size: 16,
+                  color: isFilled ? palette.canvas : effectiveColor,
                 ),
                 const SizedBox(width: 6),
               ] else ...[
-                Icon(
-                  isComplete ? Icons.verified : situation.iconData,
-                  size: 18,
-                  color: isFilled ? Colors.white : effectiveColor,
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 7),
               ],
               Flexible(
                 child: Text(
@@ -726,9 +725,9 @@ class _SituationScreenState extends State<SituationScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: isFilled ? Colors.white : effectiveColor,
+                    fontSize: 13,
+                    fontWeight: isFilled ? FontWeight.w700 : FontWeight.w500,
+                    color: fgColor,
                   ),
                 ),
               ),
@@ -900,159 +899,197 @@ class _SituationScreenState extends State<SituationScreen> {
   }
 
   Widget _buildSelectedSituationChecklist(Situation situation) {
+    final palette = context.bygoPalette;
     final total = situation.items.length;
     final checked = situation.checkedCount;
     final progress = situation.progress;
     final isComplete = situation.isAllChecked;
-    final activeColor = isComplete ? Colors.green : situation.color;
+    final activeColor = isComplete ? palette.todoAccent : situation.color;
 
     return Expanded(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
-        child: Card(
-          elevation: isComplete ? 3 : 1,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(
-              color: isComplete
-                  ? Colors.green.withValues(alpha: 0.7)
-                  : situation.color.withValues(alpha: 0.3),
-              width: isComplete ? 2 : 1,
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      backgroundColor: activeColor.withValues(alpha: 0.15),
-                      child: Icon(
-                        isComplete ? Icons.verified : situation.iconData,
-                        color: activeColor,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // --- 상단 진행률 요약 카드 ---
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: palette.cardSurface,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: activeColor,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            situation.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          situation.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                            color: palette.inkPrimary,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            total == 0
-                                ? '체크리스트 항목을 추가해 주세요'
-                                : isComplete
-                                    ? '준비 완료! 모든 항목을 체크했습니다 🎉'
-                                    : '$checked / $total개 완료 (${(progress * 100).round()}%)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: isComplete
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              color: isComplete
-                                  ? Colors.green
-                                  : Colors.grey.shade600,
-                            ),
+                        ),
+                      ),
+                      if (total > 0)
+                        RichText(
+                          text: TextSpan(
+                            children: [
+                              TextSpan(
+                                text: '$checked',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  color: activeColor,
+                                ),
+                              ),
+                              TextSpan(
+                                text: ' / $total 완료',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: palette.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      PopupMenuButton<String>(
+                        icon: Icon(
+                          Icons.more_horiz,
+                          color: palette.inkMuted,
+                        ),
+                        onSelected: (value) {
+                          if (value == 'edit') {
+                            _showSituationDialog(existing: situation);
+                          } else if (value == 'delete') {
+                            HapticFeedback.mediumImpact();
+                            widget.situations.remove(situation);
+                            _updateSelectedSituationId(null);
+                            _notifyParent();
+                          }
+                        },
+                        itemBuilder: (ctx) => const [
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text('상황 수정'),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('상황 삭제'),
                           ),
                         ],
                       ),
-                    ),
-                    if (total > 0)
-                      Tooltip(
-                        message: isComplete ? '전체 체크 해제' : '전체 체크 완료',
-                        child: TextButton.icon(
-                          onPressed: () => _toggleAllItems(situation),
-                          icon: Icon(
-                            isComplete ? Icons.restart_alt : Icons.done_all,
-                            size: 18,
+                    ],
+                  ),
+                  if (total > 0) ...[
+                    const SizedBox(height: 10),
+                    TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0, end: progress),
+                      duration: const Duration(milliseconds: 250),
+                      builder: (context, value, _) {
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: value,
+                            minHeight: 6,
+                            backgroundColor: palette.hairline,
+                            valueColor:
+                                AlwaysStoppedAnimation<Color>(activeColor),
                           ),
-                          label: Text(
-                            isComplete ? '초기화' : '전체체크',
-                            style: const TextStyle(fontSize: 12),
+                        );
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          total == 0
+                              ? '체크리스트 항목을 추가해 주세요'
+                              : isComplete
+                                  ? '준비 완료! 모든 항목을 체크했습니다 🎉'
+                                  : '${(progress * 100).round()}% 진행 중',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: isComplete
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: isComplete
+                                ? palette.todoAccent
+                                : palette.inkMuted,
                           ),
                         ),
                       ),
-                    PopupMenuButton<String>(
-                      onSelected: (value) {
-                        if (value == 'edit') {
-                          _showSituationDialog(existing: situation);
-                        } else if (value == 'delete') {
-                          HapticFeedback.mediumImpact();
-                          widget.situations.remove(situation);
-                          _updateSelectedSituationId(null);
-                          _notifyParent();
-                        }
-                      },
-                      itemBuilder: (ctx) => const [
-                        PopupMenuItem(
-                          value: 'edit',
-                          child: Text('상황 수정'),
+                      if (total > 0)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          onPressed: () => _toggleAllItems(situation),
+                          child: Text(
+                            isComplete ? '초기화' : '전체 체크',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isComplete
+                                  ? palette.inkMuted
+                                  : activeColor,
+                            ),
+                          ),
                         ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text('상황 삭제'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                if (total > 0) ...[
-                  const SizedBox(height: 10),
-                  TweenAnimationBuilder<double>(
-                    tween: Tween<double>(begin: 0, end: progress),
-                    duration: const Duration(milliseconds: 250),
-                    builder: (context, value, _) {
-                      return ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: LinearProgressIndicator(
-                          value: value,
-                          minHeight: 8,
-                          backgroundColor: Colors.grey.withValues(alpha: 0.2),
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(activeColor),
-                        ),
-                      );
-                    },
+                    ],
                   ),
                 ],
-                const SizedBox(height: 8),
-                if (situation.items.isNotEmpty)
-                  ReorderableListView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    buildDefaultDragHandles: false,
-                    itemCount: situation.items.length,
-                    onReorderStart: (_) => HapticFeedback.selectionClick(),
-                    onReorderItem: (oldIndex, newIndex) {
-                      HapticFeedback.mediumImpact();
-                      if (newIndex > oldIndex) newIndex -= 1;
-                      final moved = situation.items.removeAt(oldIndex);
-                      situation.items.insert(newIndex, moved);
-                      _notifyParent();
-                    },
-                    itemBuilder: (context, iIndex) {
-                      final item = situation.items[iIndex];
-                      return Dismissible(
-                        key: ValueKey('${situation.id}_${item.id}'),
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (situation.items.isNotEmpty)
+              ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                itemCount: situation.items.length,
+                onReorderStart: (_) => HapticFeedback.selectionClick(),
+                onReorderItem: (oldIndex, newIndex) {
+                  HapticFeedback.mediumImpact();
+                  if (newIndex > oldIndex) newIndex -= 1;
+                  final moved = situation.items.removeAt(oldIndex);
+                  situation.items.insert(newIndex, moved);
+                  _notifyParent();
+                },
+                itemBuilder: (context, iIndex) {
+                  final item = situation.items[iIndex];
+                  return Column(
+                    key: ValueKey('${situation.id}_${item.id}'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Dismissible(
+                        key: ValueKey('dismiss_${situation.id}_${item.id}'),
                         direction: DismissDirection.horizontal,
                         background: Container(
                           margin: const EdgeInsets.symmetric(vertical: 2),
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           alignment: Alignment.centerLeft,
                           decoration: BoxDecoration(
-                            color: Colors.green.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(8),
+                            color: palette.todoAccent,
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: Row(
                             children: [
@@ -1079,7 +1116,7 @@ class _SituationScreenState extends State<SituationScreen> {
                           alignment: Alignment.centerRight,
                           decoration: BoxDecoration(
                             color: Colors.redAccent.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Row(
                             mainAxisAlignment: MainAxisAlignment.end,
@@ -1122,10 +1159,16 @@ class _SituationScreenState extends State<SituationScreen> {
                           title: Text(
                             item.name,
                             style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: item.isChecked
+                                  ? FontWeight.w400
+                                  : FontWeight.w500,
                               decoration: item.isChecked
                                   ? TextDecoration.lineThrough
                                   : null,
-                              color: item.isChecked ? Colors.grey : null,
+                              color: item.isChecked
+                                  ? palette.inkMuted
+                                  : palette.inkPrimary,
                             ),
                           ),
                           onTap: () => _toggleSingleItem(situation, item),
@@ -1133,9 +1176,10 @@ class _SituationScreenState extends State<SituationScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
-                                icon: const Icon(
+                                icon: Icon(
                                   Icons.edit_outlined,
-                                  size: 18,
+                                  size: 17,
+                                  color: palette.inkMuted,
                                 ),
                                 tooltip: '항목 수정',
                                 onPressed: () => _showItemDialog(
@@ -1145,31 +1189,55 @@ class _SituationScreenState extends State<SituationScreen> {
                               ),
                               ReorderableDragStartListener(
                                 index: iIndex,
-                                child: const Padding(
-                                  padding: EdgeInsets.all(8.0),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8.0),
                                   child: Icon(
                                     Icons.drag_handle,
-                                    color: Colors.grey,
+                                    color: palette.inkMuted.withValues(
+                                      alpha: 0.6,
+                                    ),
                                   ),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      );
-                    },
+                      ),
+                      Divider(height: 1, color: palette.subtleHairline),
+                    ],
+                  );
+                },
+              ),
+            const SizedBox(height: 10),
+            Material(
+              color: palette.cardSurface,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _showItemDialog(situation),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
                   ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => _showItemDialog(situation),
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('체크리스트 항목 추가'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.add, size: 18, color: activeColor),
+                      const SizedBox(width: 8),
+                      Text(
+                        '체크리스트 항목 추가',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: activeColor,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -1177,6 +1245,7 @@ class _SituationScreenState extends State<SituationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final selectedSituation = _selectedSituation;
 
     return Scaffold(
@@ -1270,10 +1339,11 @@ class _SituationScreenState extends State<SituationScreen> {
                     : '${_multiSelectedIds.length}개 상황 삭제',
               ),
             )
-          : FloatingActionButton.extended(
+          : FloatingActionButton(
+              tooltip: '새 상황 추가',
+              shape: const CircleBorder(),
               onPressed: () => _showSituationDialog(),
-              icon: const Icon(Icons.add),
-              label: const Text('새 상황 추가'),
+              child: const Icon(Icons.add, size: 26),
             ),
     );
   }

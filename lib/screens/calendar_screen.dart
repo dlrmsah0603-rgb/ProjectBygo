@@ -7,6 +7,7 @@ import '../models/todo_model.dart';
 import '../services/google_sync_service.dart';
 import '../services/korean_holiday_service.dart';
 import '../services/storage_service.dart';
+import '../theme/app_theme.dart';
 import 'settings_screen.dart';
 
 enum _CalendarHeightStage { twoWeeks, month, expanded }
@@ -127,9 +128,9 @@ class _CalendarScreenState extends State<CalendarScreen>
     super.dispose();
   }
 
-  List<String> get _allTags {
+  List<String> _allTagsFrom(List<Schedule> activeSchedules) {
     final tagSet = <String>{};
-    for (final sc in _activeSchedules) {
+    for (final sc in activeSchedules) {
       for (final t in sc.tags) {
         final clean = t.trim();
         if (clean.isNotEmpty) tagSet.add(clean);
@@ -165,12 +166,29 @@ class _CalendarScreenState extends State<CalendarScreen>
     return null;
   }
 
-  List<Schedule> _getSchedulesForDay(DateTime day) {
-    final allTags = _allTags;
-    final activeTagFilters =
-        _selectedTags.where((t) => allTags.contains(t)).toSet();
+  Situation? _findSituationForScheduleIndexed(
+    Schedule sc,
+    Map<String, Situation> situationByName,
+    Map<String, Situation> situationByTag,
+  ) {
+    final sitName = (sc.situationName ?? '').trim();
+    if (sitName.isNotEmpty) {
+      final matched = situationByName[sitName];
+      if (matched != null) return matched;
+    }
+    final cleanTag = sc.tag.trim();
+    if (cleanTag.isNotEmpty) {
+      return situationByName[cleanTag] ?? situationByTag[cleanTag];
+    }
+    return null;
+  }
 
-    return _activeSchedules.where((sc) {
+  List<Schedule> _getSchedulesForDayFrom(
+    DateTime day,
+    List<Schedule> activeSchedules,
+    Set<String> activeTagFilters,
+  ) {
+    return activeSchedules.where((sc) {
       if (!sc.occursOn(day)) return false;
 
       // 태그 미선택 시 모든 일정(태그 없는 일정 포함) 표시
@@ -184,9 +202,12 @@ class _CalendarScreenState extends State<CalendarScreen>
       ..sort((a, b) => a.time.compareTo(b.time));
   }
 
-  List<TodoItem> _getTodosForDay(DateTime day) {
-    if (!_showTodosInCalendar) return [];
-    return _activeTodos.where((todo) {
+  List<TodoItem> _getTodosForDayFrom(
+    DateTime day,
+    List<TodoItem> activeTodos,
+  ) {
+    if (!_showTodosInCalendar) return const [];
+    return activeTodos.where((todo) {
       if (todo.dueDate == null) return false;
       return todo.dueDate!.year == day.year &&
           todo.dueDate!.month == day.month &&
@@ -423,7 +444,7 @@ class _CalendarScreenState extends State<CalendarScreen>
     DateTime repeatEndDate =
         existing?.repeatEndDate ?? startDate.add(const Duration(days: 30));
 
-    final tagPool = <String>{..._allTags, ...selectedTags};
+    final tagPool = <String>{..._allTagsFrom(_activeSchedules), ...selectedTags};
 
     showDialog<void>(
       context: context,
@@ -506,7 +527,6 @@ class _CalendarScreenState extends State<CalendarScreen>
                       // 2. 일정 이름
                       TextField(
                         controller: titleController,
-                        autofocus: existing == null,
                         decoration: const InputDecoration(
                           labelText: '일정 이름 *',
                           border: OutlineInputBorder(),
@@ -1332,8 +1352,14 @@ class _CalendarScreenState extends State<CalendarScreen>
     BuildContext context,
     DateTime day,
     DateTime focusedDay,
-    ColorScheme scheme,
-  ) {
+    ColorScheme scheme, {
+    required List<Schedule> activeSchedules,
+    required List<TodoItem> activeTodos,
+    required Set<String> activeTagFilters,
+    required Map<String, Situation> situationByName,
+    required Map<String, Situation> situationByTag,
+  }) {
+    final palette = context.bygoPalette;
     final isToday = isSameDay(day, DateTime.now());
     final isSelected = isSameDay(day, _selectedDay);
     final isOutside = day.month != focusedDay.month;
@@ -1342,124 +1368,131 @@ class _CalendarScreenState extends State<CalendarScreen>
     final holiday = widget.showHolidays
         ? KoreanHolidayService.instance.getHoliday(day)
         : null;
-    final holidayRed = Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFFFF6B6B)
-        : const Color(0xFFD32F2F);
+    final holidayRed = palette.holidayRed;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final selectedBg = holiday != null
+        ? palette.holidayBg
+        : scheme.primary.withValues(alpha: isDark ? 0.24 : 0.13);
     final events = <Object>[
-      ..._getSchedulesForDay(day),
-      ..._getTodosForDay(day),
+      ..._getSchedulesForDayFrom(day, activeSchedules, activeTagFilters),
+      ..._getTodosForDayFrom(day, activeTodos),
     ];
 
-    return AnimatedContainer(
-      key: ValueKey('calendar_cell_${day.year}_${day.month}_${day.day}'),
-      width: double.infinity,
-      height: double.infinity,
-      duration: const Duration(milliseconds: 180),
-      margin: const EdgeInsets.all(1.0),
-      padding: const EdgeInsets.fromLTRB(1.5, 1.0, 1.5, 1.0),
+    return DecoratedBox(
       decoration: BoxDecoration(
-        shape: BoxShape.rectangle,
-        borderRadius: BorderRadius.circular(6.0),
-        color: isSelected
-            ? scheme.primaryContainer.withValues(alpha: 0.55)
-            : (isToday
-                ? scheme.primary.withValues(alpha: 0.05)
-                : Colors.transparent),
-        border: isToday
-            ? Border.all(color: scheme.primary, width: 1.8)
-            : Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.22),
-                width: 0.5,
-              ),
+        border: Border(
+          top: BorderSide(color: palette.hairline, width: 0.7),
+        ),
       ),
-      child: LayoutBuilder(
-        builder: (context, cellConstraints) {
-          final dateText = Text(
-            '${day.day}',
-            key: ValueKey(
-                'calendar_day_text_${day.year}_${day.month}_${day.day}'),
-            maxLines: 1,
-            textAlign: TextAlign.center,
-            textScaler: MediaQuery.textScalerOf(context).clamp(
-              maxScaleFactor: 1.15,
-            ),
-            style: TextStyle(
-              fontSize: 11.0,
-              height: 1.15,
-              fontWeight: (isToday || isSelected)
-                  ? FontWeight.w800
-                  : FontWeight.w500,
-              color: holiday != null
-                  ? (isOutside
-                      ? holidayRed.withValues(alpha: 0.4)
-                      : holidayRed)
-                  : isOutside
-                      ? scheme.onSurface.withValues(alpha: 0.35)
-                      : isToday
-                          ? scheme.primary
-                          : isSelected
-                              ? scheme.onPrimaryContainer
-                              : isWeekend
-                                  ? scheme.onSurface.withValues(alpha: 0.72)
-                                  : scheme.onSurface,
-            ),
-          );
-
-          // Extreme shrink-drag guard: avoid RenderFlex overflow when row height is temporarily tiny
-          if (cellConstraints.maxHeight < 16.0) {
-            return Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: dateText,
+      child: AnimatedContainer(
+        key: ValueKey('calendar_cell_${day.year}_${day.month}_${day.day}'),
+        width: double.infinity,
+        height: double.infinity,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        margin: const EdgeInsets.symmetric(horizontal: 1.0, vertical: 1.0),
+        padding: const EdgeInsets.fromLTRB(1.5, 2.0, 1.5, 1.0),
+        decoration: BoxDecoration(
+          shape: BoxShape.rectangle,
+          borderRadius: BorderRadius.circular(8.0),
+          color: isSelected
+              ? selectedBg
+              : selectedBg.withValues(alpha: 0.0),
+          border: isToday
+              ? Border.all(color: scheme.primary, width: 1.6)
+              : null,
+        ),
+        child: LayoutBuilder(
+          builder: (context, cellConstraints) {
+            final dateText = Text(
+              '${day.day}',
+              key: ValueKey(
+                  'calendar_day_text_${day.year}_${day.month}_${day.day}'),
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              textScaler: MediaQuery.textScalerOf(context).clamp(
+                maxScaleFactor: 1.15,
+              ),
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.15,
+                fontWeight: (isToday || isSelected || holiday != null)
+                    ? FontWeight.w700
+                    : FontWeight.w500,
+                color: holiday != null
+                    ? (isOutside
+                        ? holidayRed.withValues(alpha: 0.4)
+                        : holidayRed)
+                    : isOutside
+                        ? palette.inkMuted.withValues(alpha: 0.4)
+                        : isToday
+                            ? scheme.primary
+                            : isSelected
+                                ? scheme.primary
+                                : isWeekend
+                                    ? palette.inkSecondary
+                                    : palette.inkPrimary,
               ),
             );
-          }
 
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 1.0),
-                child: dateText,
-              ),
-              if (holiday != null && cellConstraints.maxHeight >= 28.0)
+            // Extreme shrink-drag guard: avoid RenderFlex overflow when row height is temporarily tiny
+            if (cellConstraints.maxHeight < 16.0) {
+              return Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: dateText,
+                ),
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Padding(
                   padding: const EdgeInsets.only(bottom: 1.0),
-                  child: Text(
-                    holiday.shortName,
-                    key: ValueKey(
-                        'calendar_holiday_text_${day.year}_${day.month}_${day.day}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    textScaler: MediaQuery.textScalerOf(context).clamp(
-                      maxScaleFactor: 1.05,
-                    ),
-                    style: TextStyle(
-                      fontSize: 8.0,
-                      height: 1.1,
-                      fontWeight: FontWeight.w600,
-                      color: isOutside
-                          ? holidayRed.withValues(alpha: 0.45)
-                          : holidayRed,
+                  child: dateText,
+                ),
+                if (holiday != null && cellConstraints.maxHeight >= 28.0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 1.0),
+                    child: Text(
+                      holiday.shortName,
+                      key: ValueKey(
+                          'calendar_holiday_text_${day.year}_${day.month}_${day.day}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      textScaler: MediaQuery.textScalerOf(context).clamp(
+                        maxScaleFactor: 1.05,
+                      ),
+                      style: TextStyle(
+                        fontSize: 8.0,
+                        height: 1.1,
+                        fontWeight: FontWeight.w600,
+                        color: isOutside
+                            ? holidayRed.withValues(alpha: 0.45)
+                            : holidayRed,
+                      ),
                     ),
                   ),
-                ),
-              Expanded(
-                child: events.isEmpty
-                    ? const SizedBox.shrink()
-                    : LayoutBuilder(
-                        builder: (context, constraints) => _buildCellEvents(
-                          events: events,
-                          availableHeight: constraints.maxHeight,
-                          scheme: scheme,
-                          isOutside: isOutside,
+                Expanded(
+                  child: events.isEmpty
+                      ? const SizedBox.shrink()
+                      : LayoutBuilder(
+                          builder: (context, constraints) => _buildCellEvents(
+                            events: events,
+                            availableHeight: constraints.maxHeight,
+                            scheme: scheme,
+                            isOutside: isOutside,
+                            situationByName: situationByName,
+                            situationByTag: situationByTag,
+                          ),
                         ),
-                      ),
-              ),
-            ],
-          );
-        },
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -1469,6 +1502,8 @@ class _CalendarScreenState extends State<CalendarScreen>
     required double availableHeight,
     required ColorScheme scheme,
     required bool isOutside,
+    required Map<String, Situation> situationByName,
+    required Map<String, Situation> situationByTag,
   }) {
     const double badgeHeight = 12.0;
     const double badgeGap = 1.0;
@@ -1485,7 +1520,12 @@ class _CalendarScreenState extends State<CalendarScreen>
           children: events.take(4).map((ev) {
             Color dotColor = scheme.primary;
             if (ev is Schedule) {
-              dotColor = _findSituationForSchedule(ev)?.color ?? scheme.primary;
+              dotColor = _findSituationForScheduleIndexed(
+                    ev,
+                    situationByName,
+                    situationByTag,
+                  )?.color ??
+                  scheme.primary;
             } else if (ev is TodoItem) {
               dotColor = Colors.teal;
             }
@@ -1529,11 +1569,15 @@ class _CalendarScreenState extends State<CalendarScreen>
                 bool isCompleted = false;
 
                 if (ev is Schedule) {
-                  final sit = _findSituationForSchedule(ev);
+                  final sit = _findSituationForScheduleIndexed(
+                    ev,
+                    situationByName,
+                    situationByTag,
+                  );
                   badgeColor = sit?.color ?? scheme.primary;
                   title = ev.title;
                 } else if (ev is TodoItem) {
-                  badgeColor = Colors.teal;
+                  badgeColor = context.bygoPalette.todoAccent;
                   title = ev.title;
                   isCompleted = ev.isCompleted;
                 }
@@ -1546,18 +1590,18 @@ class _CalendarScreenState extends State<CalendarScreen>
                   height: 1.1,
                   fontWeight: FontWeight.w600,
                   color:
-                      isOutside ? badgeColor.withValues(alpha: 0.6) : badgeColor,
+                      isOutside ? badgeColor.withValues(alpha: 0.55) : badgeColor,
                   decoration:
                       isCompleted ? TextDecoration.lineThrough : null,
                 );
 
                 return Container(
                   height: badgeHeight,
-                  padding: const EdgeInsets.symmetric(horizontal: 2.0),
+                  padding: const EdgeInsets.symmetric(horizontal: 3.0),
                   alignment: Alignment.centerLeft,
                   decoration: BoxDecoration(
-                    color: badgeColor.withValues(alpha: isOutside ? 0.10 : 0.18),
-                    borderRadius: BorderRadius.circular(2.5),
+                    color: badgeColor.withValues(alpha: isOutside ? 0.08 : 0.14),
+                    borderRadius: BorderRadius.circular(4.0),
                   ),
                   child: showInlineExtra
                       ? Row(
@@ -1634,15 +1678,28 @@ class _CalendarScreenState extends State<CalendarScreen>
   Widget build(BuildContext context) {
     super.build(context);
     final scheme = Theme.of(context).colorScheme;
-    final daySchedules = _getSchedulesForDay(_selectedDay);
-    final dayTodos = _getTodosForDay(_selectedDay);
+    final palette = context.bygoPalette;
+    final activeSchedules = _activeSchedules;
+    final activeTodos = _activeTodos;
+    final allTags = _allTagsFrom(activeSchedules);
+    final activeTagFilters =
+        _selectedTags.where((t) => allTags.contains(t)).toSet();
+    final situationByName = <String, Situation>{};
+    final situationByTag = <String, Situation>{};
+    for (final s in widget.situations) {
+      situationByName.putIfAbsent(s.name.trim(), () => s);
+      situationByTag.putIfAbsent(s.tag.trim(), () => s);
+    }
+    final daySchedules = _getSchedulesForDayFrom(
+      _selectedDay,
+      activeSchedules,
+      activeTagFilters,
+    );
+    final dayTodos = _getTodosForDayFrom(_selectedDay, activeTodos);
     final selectedHoliday = widget.showHolidays
         ? KoreanHolidayService.instance.getHoliday(_selectedDay)
         : null;
-    final holidayBannerRed = Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFFFF6B6B)
-        : const Color(0xFFD32F2F);
-    final allTags = _allTags;
+    final holidayBannerRed = palette.holidayRed;
     final isAllSchedulesSelected = _selectedTags.isEmpty;
 
     return ValueListenableBuilder<bool>(
@@ -1653,6 +1710,7 @@ class _CalendarScreenState extends State<CalendarScreen>
         final isSyncing = widget.isSyncingCalendar || _localSyncing;
 
         return Scaffold(
+          resizeToAvoidBottomInset: false,
           body: LayoutBuilder(
             builder: (context, constraints) {
               final maxH = constraints.maxHeight;
@@ -1673,9 +1731,9 @@ class _CalendarScreenState extends State<CalendarScreen>
 
               return Column(
                 children: [
-                  // --- 상단 다중 태그·할 일 필터 바 & 검색 & 구글 캘린더 동기화 버튼 (옵션 B) ---
+                  // --- 상단 다중 태그·할 일 필터 바 & 검색 & 오늘 이동 & 동기화 버튼 ---
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                    padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
                     child: Row(
                       children: [
                         Expanded(
@@ -1697,8 +1755,11 @@ class _CalendarScreenState extends State<CalendarScreen>
                                       },
                                     ),
                                     isDense: true,
+                                    filled: true,
+                                    fillColor: palette.subtleSurface,
                                     border: OutlineInputBorder(
                                       borderRadius: BorderRadius.circular(12),
+                                      borderSide: BorderSide.none,
                                     ),
                                   ),
                                   onChanged: (val) =>
@@ -1709,33 +1770,23 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   child: Row(
                                     children: [
                                       FilterChip(
-                                        avatar: const Icon(
-                                          Icons.task_alt,
-                                          size: 16,
-                                          color: Colors.teal,
-                                        ),
-                                        label: const Text('할 일'),
-                                        selected: _showTodosInCalendar,
-                                        onSelected: (sel) {
-                                          HapticFeedback.selectionClick();
-                                          setState(() {
-                                            _showTodosInCalendar = sel;
-                                          });
-                                          _storage.saveCalendarShowTodos(sel);
-                                        },
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 6),
-                                        child: Container(
-                                          width: 1,
-                                          height: 20,
-                                          color: scheme.outlineVariant,
-                                        ),
-                                      ),
-                                      FilterChip(
                                         label: const Text('전체'),
                                         selected: isAllSchedulesSelected,
+                                        showCheckmark: false,
+                                        side: BorderSide.none,
+                                        shape: const StadiumBorder(),
+                                        visualDensity: VisualDensity.compact,
+                                        backgroundColor: palette.subtleSurface,
+                                        selectedColor: scheme.primary,
+                                        labelStyle: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: isAllSchedulesSelected
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                          color: isAllSchedulesSelected
+                                              ? scheme.onPrimary
+                                              : palette.inkSecondary,
+                                        ),
                                         onSelected: (_) {
                                           HapticFeedback.selectionClick();
                                           setState(() {
@@ -1744,6 +1795,41 @@ class _CalendarScreenState extends State<CalendarScreen>
                                           _storage.saveCalendarSelectedTags(
                                             const [],
                                           );
+                                        },
+                                      ),
+                                      const SizedBox(width: 6),
+                                      FilterChip(
+                                        avatar: Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: BoxDecoration(
+                                            color: palette.todoAccent,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        label: const Text('할 일'),
+                                        selected: _showTodosInCalendar,
+                                        showCheckmark: false,
+                                        side: BorderSide.none,
+                                        shape: const StadiumBorder(),
+                                        visualDensity: VisualDensity.compact,
+                                        backgroundColor: palette.subtleSurface,
+                                        selectedColor: palette.todoBg,
+                                        labelStyle: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: _showTodosInCalendar
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                          color: _showTodosInCalendar
+                                              ? palette.todoAccent
+                                              : palette.inkSecondary,
+                                        ),
+                                        onSelected: (sel) {
+                                          HapticFeedback.selectionClick();
+                                          setState(() {
+                                            _showTodosInCalendar = sel;
+                                          });
+                                          _storage.saveCalendarShowTodos(sel);
                                         },
                                       ),
                                       const SizedBox(width: 6),
@@ -1756,6 +1842,23 @@ class _CalendarScreenState extends State<CalendarScreen>
                                           child: FilterChip(
                                             label: Text('#$tag'),
                                             selected: isSelected,
+                                            showCheckmark: false,
+                                            side: BorderSide.none,
+                                            shape: const StadiumBorder(),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            backgroundColor:
+                                                palette.subtleSurface,
+                                            selectedColor: scheme.primary,
+                                            labelStyle: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: isSelected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                              color: isSelected
+                                                  ? scheme.onPrimary
+                                                  : palette.inkSecondary,
+                                            ),
                                             onSelected: (selected) {
                                               HapticFeedback.selectionClick();
                                               setState(() {
@@ -1776,19 +1879,61 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   ),
                                 ),
                         ),
-                        if (!_isSearching)
+                        if (!_isSearching) ...[
+                          const SizedBox(width: 4),
+                          Material(
+                            color: scheme.primary.withValues(
+                              alpha: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? 0.18
+                                  : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                final now = DateTime.now();
+                                setState(() {
+                                  _focusedDay = now;
+                                  _selectedDay = now;
+                                });
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                child: Text(
+                                  '오늘',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                           IconButton(
                             tooltip: '일정 검색',
-                            icon: const Icon(Icons.search),
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.search,
+                              size: 20,
+                              color: palette.inkPrimary,
+                            ),
                             onPressed: () {
                               HapticFeedback.selectionClick();
                               setState(() => _isSearching = true);
                             },
                           ),
+                        ],
                         // 옵션 B: 구글 캘린더 연동 시 화면 상단 내부 동기화(🔄) 버튼 표시
                         if (showSyncButton)
                           IconButton(
                             tooltip: 'Google 캘린더 동기화',
+                            visualDensity: VisualDensity.compact,
                             onPressed: isSyncing ? null : _triggerCalendarSync,
                             icon: isSyncing
                                 ? const SizedBox(
@@ -1797,7 +1942,11 @@ class _CalendarScreenState extends State<CalendarScreen>
                                     child: CircularProgressIndicator(
                                         strokeWidth: 2),
                                   )
-                                : Icon(Icons.sync, color: scheme.primary),
+                                : Icon(
+                                    Icons.sync,
+                                    size: 20,
+                                    color: scheme.primary,
+                                  ),
                           ),
                       ],
                     ),
@@ -1919,7 +2068,16 @@ class _CalendarScreenState extends State<CalendarScreen>
                         calendarBuilders: CalendarBuilders<Object>(
                           prioritizedBuilder: (context, day, focusedDay) {
                             return _buildCalendarDayCell(
-                                context, day, focusedDay, scheme);
+                              context,
+                              day,
+                              focusedDay,
+                              scheme,
+                              activeSchedules: activeSchedules,
+                              activeTodos: activeTodos,
+                              activeTagFilters: activeTagFilters,
+                              situationByName: situationByName,
+                              situationByTag: situationByTag,
+                            );
                           },
                         ),
                       ),
@@ -1966,16 +2124,44 @@ class _CalendarScreenState extends State<CalendarScreen>
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         alignment: Alignment.center,
                         child: Container(
-                          width: 44,
-                          height: 4.5,
+                          width: 36,
+                          height: 4,
                           decoration: BoxDecoration(
-                            color: scheme.outlineVariant,
-                            borderRadius: BorderRadius.circular(3),
+                            color: palette.hairline,
+                            borderRadius: BorderRadius.circular(2),
                           ),
                         ),
                       ),
                     ),
-                    const Divider(height: 1),
+                    Divider(height: 1, color: palette.hairline),
+
+                    // --- 선택된 날짜 헤더 (에디토리얼 타임라인) ---
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 4),
+                      child: Row(
+                        children: [
+                          Text(
+                            '${_selectedDay.month}월 ${_selectedDay.day}일 (${_weekdayLabels[_selectedDay.weekday - 1]})',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: palette.inkPrimary,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (daySchedules.isNotEmpty || dayTodos.isNotEmpty)
+                            Text(
+                              '일정 ${daySchedules.length} · 할 일 ${dayTodos.length}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: palette.inkMuted,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
 
                     // --- 선택된 날짜의 일정 및 할 일 리스트 ---
                     Expanded(
@@ -1987,18 +2173,13 @@ class _CalendarScreenState extends State<CalendarScreen>
                                     key: const ValueKey(
                                         'selected_day_holiday_banner'),
                                     width: double.infinity,
-                                    margin:
-                                        const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                                    margin: const EdgeInsets.fromLTRB(
+                                        18, 6, 18, 0),
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 12, vertical: 8),
                                     decoration: BoxDecoration(
-                                      color: holidayBannerRed.withValues(
-                                          alpha: 0.1),
+                                      color: palette.holidayBg,
                                       borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: holidayBannerRed.withValues(
-                                            alpha: 0.3),
-                                      ),
                                     ),
                                     child: Row(
                                       children: [
@@ -2012,7 +2193,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                           child: Text(
                                             selectedHoliday.name,
                                             style: TextStyle(
-                                              fontSize: 13,
+                                              fontSize: 12.5,
                                               fontWeight: FontWeight.w700,
                                               color: holidayBannerRed,
                                             ),
@@ -2028,14 +2209,16 @@ class _CalendarScreenState extends State<CalendarScreen>
                                       children: [
                                         Text(
                                           '${_selectedDay.month}월 ${_selectedDay.day}일에 등록된 일정이 없습니다.',
-                                          style: const TextStyle(
-                                              color: Colors.grey),
+                                          style: TextStyle(
+                                            color: palette.inkMuted,
+                                            fontSize: 13.5,
+                                          ),
                                         ),
                                         const SizedBox(height: 8),
                                         TextButton.icon(
                                           onPressed: () => _showScheduleDialog(
                                               targetDate: _selectedDay),
-                                          icon: const Icon(Icons.add),
+                                          icon: const Icon(Icons.add, size: 18),
                                           label:
                                               const Text('이 날짜에 일정 추가하기'),
                                         ),
@@ -2047,24 +2230,20 @@ class _CalendarScreenState extends State<CalendarScreen>
                             )
                           : ListView(
                               padding: const EdgeInsets.fromLTRB(
-                                  12, 8, 12, 88),
+                                  12, 4, 12, 88),
                               children: [
                                 if (selectedHoliday != null)
                                   Container(
                                     key: const ValueKey(
                                         'selected_day_holiday_banner'),
                                     width: double.infinity,
-                                    margin: const EdgeInsets.only(bottom: 8),
+                                    margin: const EdgeInsets.fromLTRB(
+                                        6, 4, 6, 8),
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 12, vertical: 8),
                                     decoration: BoxDecoration(
-                                      color: holidayBannerRed.withValues(
-                                          alpha: 0.1),
+                                      color: palette.holidayBg,
                                       borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: holidayBannerRed.withValues(
-                                            alpha: 0.3),
-                                      ),
                                     ),
                                     child: Row(
                                       children: [
@@ -2078,7 +2257,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                           child: Text(
                                             selectedHoliday.name,
                                             style: TextStyle(
-                                              fontSize: 13,
+                                              fontSize: 12.5,
                                               fontWeight: FontWeight.w700,
                                               color: holidayBannerRed,
                                             ),
@@ -2111,302 +2290,354 @@ class _CalendarScreenState extends State<CalendarScreen>
                                               sc.isChecklistCompleteForDate(
                                                   _selectedDay, validItemIds);
 
-                                      return Dismissible(
-                                        key: ValueKey(
-                                            'sched_${sc.id}_${_selectedDay.day}'),
-                                        direction: DismissDirection.endToStart,
-                                        confirmDismiss: (_) async {
-                                          await _deleteScheduleWithOptions(
-                                              sc, _selectedDay);
-                                          return false;
-                                        },
-                                        background: Container(
-                                          margin: const EdgeInsets.symmetric(
-                                              vertical: 4),
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 20),
-                                          alignment: Alignment.centerRight,
-                                          decoration: BoxDecoration(
-                                            color: Colors.redAccent,
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                          ),
-                                          child: const Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.end,
-                                            children: [
-                                              Text(
-                                                '일정 삭제',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                              SizedBox(width: 8),
-                                              Icon(Icons.delete_outline,
-                                                  color: Colors.white),
-                                            ],
-                                          ),
-                                        ),
-                                        child: Card(
-                                          margin: const EdgeInsets.symmetric(
-                                              vertical: 4),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            side: BorderSide(
-                                              color: isComplete
-                                                  ? Colors.green
-                                                      .withValues(alpha: 0.7)
-                                                  : color.withValues(
-                                                      alpha: 0.3),
-                                            ),
-                                          ),
-                                          child: ListTile(
-                                            onTap: () {
-                                              if (linkedSituation != null) {
-                                                _showLinkedChecklistSheet(
-                                                  sc,
-                                                  linkedSituation,
-                                                  _selectedDay,
-                                                );
-                                              } else {
-                                                _showScheduleDialog(
-                                                    existing: sc);
-                                              }
+                                      return Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Dismissible(
+                                            key: ValueKey(
+                                                'sched_${sc.id}_${_selectedDay.day}'),
+                                            direction:
+                                                DismissDirection.endToStart,
+                                            confirmDismiss: (_) async {
+                                              await _deleteScheduleWithOptions(
+                                                  sc, _selectedDay);
+                                              return false;
                                             },
-                                            leading: CircleAvatar(
-                                              backgroundColor: color
-                                                  .withValues(alpha: 0.15),
-                                              child: Icon(
-                                                linkedSituation?.iconData ??
-                                                    Icons.event,
-                                                color: color,
+                                            background: Container(
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                      vertical: 2),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 20),
+                                              alignment: Alignment.centerRight,
+                                              decoration: BoxDecoration(
+                                                color: Colors.redAccent,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
                                               ),
-                                            ),
-                                            title: Row(
-                                              children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    sc.title,
-                                                    style: const TextStyle(
+                                              child: const Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.end,
+                                                children: [
+                                                  Text(
+                                                    '일정 삭제',
+                                                    style: TextStyle(
+                                                      color: Colors.white,
                                                       fontWeight:
                                                           FontWeight.bold,
                                                     ),
                                                   ),
-                                                ),
-                                                if (sc.googleEventId !=
-                                                    null) ...[
-                                                  const SizedBox(width: 6),
-                                                  Icon(
-                                                    Icons.cloud_done_outlined,
-                                                    size: 15,
-                                                    color: scheme.primary,
-                                                  ),
+                                                  SizedBox(width: 8),
+                                                  Icon(Icons.delete_outline,
+                                                      color: Colors.white),
                                                 ],
-                                              ],
+                                              ),
                                             ),
-                                            subtitle: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                const SizedBox(height: 4),
-                                                Wrap(
-                                                  spacing: 6,
-                                                  runSpacing: 4,
-                                                  crossAxisAlignment:
-                                                      WrapCrossAlignment.center,
+                                            child: ListTile(
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 4,
+                                              ),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              onTap: () {
+                                                if (linkedSituation != null) {
+                                                  _showLinkedChecklistSheet(
+                                                    sc,
+                                                    linkedSituation,
+                                                    _selectedDay,
+                                                  );
+                                                } else {
+                                                  _showScheduleDialog(
+                                                      existing: sc);
+                                                }
+                                              },
+                                              leading: SizedBox(
+                                                width: 56,
+                                                child: Row(
                                                   children: [
-                                                    Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        Icon(
+                                                    Expanded(
+                                                      child: Column(
+                                                        mainAxisAlignment:
+                                                            MainAxisAlignment
+                                                                .center,
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          Text(
                                                             sc.isAllDay
-                                                                ? Icons.today
-                                                                : Icons.access_time,
-                                                            size: 14),
-                                                        const SizedBox(
-                                                            width: 3),
-                                                        Text(
-                                                          sc.timeDisplayText,
-                                                          style: TextStyle(
-                                                            fontWeight: sc.isAllDay
-                                                                ? FontWeight.bold
-                                                                : FontWeight.normal,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    if (sc.isRepeating)
-                                                      Text(
-                                                        '🔁 ${sc.repeatSummaryText}',
-                                                        style: const TextStyle(
-                                                            fontSize: 12),
-                                                      ),
-                                                    if (sc.hasPrepTime)
-                                                      Text(
-                                                        '⏰ ${sc.prepSummaryText}',
-                                                        style: const TextStyle(
-                                                            fontSize: 12),
-                                                      ),
-                                                  ],
-                                                ),
-                                                if (sc.tags.isNotEmpty) ...[
-                                                  const SizedBox(height: 4),
-                                                  Wrap(
-                                                    spacing: 4,
-                                                    children: sc.tags
-                                                        .map(
-                                                          (t) => Text(
-                                                            '#$t',
+                                                                ? '종일'
+                                                                : sc.time,
+                                                            maxLines: 1,
                                                             style: TextStyle(
-                                                              fontSize: 11,
-                                                              color: color,
+                                                              fontSize: 12,
                                                               fontWeight:
                                                                   FontWeight
                                                                       .w600,
+                                                              color: palette
+                                                                  .inkPrimary,
                                                             ),
                                                           ),
-                                                        )
-                                                        .toList(),
+                                                          if (!sc.isAllDay &&
+                                                              sc.hasEndTime)
+                                                            Text(
+                                                              sc.endTime!,
+                                                              maxLines: 1,
+                                                              style: TextStyle(
+                                                                fontSize: 10.5,
+                                                                color: palette
+                                                                    .inkMuted,
+                                                              ),
+                                                            ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Container(
+                                                      width: 3,
+                                                      height: 36,
+                                                      decoration: BoxDecoration(
+                                                        color: isComplete
+                                                            ? palette.todoAccent
+                                                            : color,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(2),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              title: Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      sc.title,
+                                                      style: TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color:
+                                                            palette.inkPrimary,
+                                                      ),
+                                                    ),
                                                   ),
+                                                  if (sc.googleEventId !=
+                                                      null) ...[
+                                                    const SizedBox(width: 5),
+                                                    Icon(
+                                                      Icons.cloud_done_outlined,
+                                                      size: 14,
+                                                      color: palette.inkMuted,
+                                                    ),
+                                                  ],
                                                 ],
-                                                if (linkedSituation != null &&
-                                                    linkedSituation
-                                                        .items.isNotEmpty) ...[
-                                                  const SizedBox(height: 6),
-                                                  Row(
-                                                    children: [
-                                                      Expanded(
-                                                        child: ClipRRect(
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(4),
-                                                          child:
-                                                              LinearProgressIndicator(
-                                                            value: progress,
-                                                            minHeight: 6,
-                                                            backgroundColor: Colors
-                                                                .grey
-                                                                .withValues(
-                                                                    alpha: 0.2),
-                                                            valueColor:
-                                                                AlwaysStoppedAnimation<
-                                                                    Color>(
-                                                              isComplete
-                                                                  ? Colors.green
-                                                                  : color,
+                                              ),
+                                              subtitle: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  if (sc.tags.isNotEmpty ||
+                                                      sc.isRepeating ||
+                                                      sc.hasPrepTime) ...[
+                                                    const SizedBox(height: 2),
+                                                    Wrap(
+                                                      spacing: 6,
+                                                      runSpacing: 2,
+                                                      children: [
+                                                        ...sc.tags.map(
+                                                          (t) => Text(
+                                                            '#$t',
+                                                            style: TextStyle(
+                                                              fontSize: 11.5,
+                                                              color: palette
+                                                                  .inkSecondary,
                                                             ),
                                                           ),
                                                         ),
+                                                        if (sc.isRepeating)
+                                                          Text(
+                                                            sc.repeatSummaryText,
+                                                            style: TextStyle(
+                                                              fontSize: 11.5,
+                                                              color: palette
+                                                                  .inkMuted,
+                                                            ),
+                                                          ),
+                                                        if (sc.hasPrepTime &&
+                                                            sc.prepSummaryText !=
+                                                                null)
+                                                          Text(
+                                                            sc.prepSummaryText!,
+                                                            style: TextStyle(
+                                                              fontSize: 11.5,
+                                                              color: palette
+                                                                  .inkMuted,
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                  if (linkedSituation != null &&
+                                                      linkedSituation
+                                                          .items.isNotEmpty) ...[
+                                                    const SizedBox(height: 5),
+                                                    ClipRRect(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              3),
+                                                      child:
+                                                          LinearProgressIndicator(
+                                                        value: progress,
+                                                        minHeight: 4,
+                                                        backgroundColor:
+                                                            palette.hairline,
+                                                        valueColor:
+                                                            AlwaysStoppedAnimation<
+                                                                Color>(
+                                                          isComplete
+                                                              ? palette
+                                                                  .todoAccent
+                                                              : color,
+                                                        ),
                                                       ),
-                                                      const SizedBox(width: 8),
-                                                      Text(
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                              trailing: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (linkedSituation != null &&
+                                                      linkedSituation
+                                                          .items.isNotEmpty)
+                                                    Container(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 4,
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        color: isComplete
+                                                            ? palette.todoBg
+                                                            : palette
+                                                                .subtleSurface,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(8),
+                                                      ),
+                                                      child: Text(
                                                         isComplete
                                                             ? '준비 완료 🎉'
                                                             : '${linkedSituation.name} $checkedCount/${validItemIds.length}',
                                                         style: TextStyle(
                                                           fontSize: 11,
                                                           fontWeight:
-                                                              FontWeight.bold,
+                                                              FontWeight.w600,
                                                           color: isComplete
-                                                              ? Colors.green
-                                                              : color,
+                                                              ? palette
+                                                                  .todoAccent
+                                                              : palette
+                                                                  .inkSecondary,
                                                         ),
                                                       ),
-                                                    ],
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                            trailing: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                if (linkedSituation != null)
+                                                    ),
                                                   IconButton(
-                                                    tooltip:
-                                                        '체크리스트 열기',
+                                                    tooltip: '일정 수정',
+                                                    visualDensity:
+                                                        VisualDensity.compact,
                                                     icon: Icon(
-                                                      Icons
-                                                          .fact_check_outlined,
-                                                      color: isComplete
-                                                          ? Colors.green
-                                                          : color,
+                                                      Icons.edit_outlined,
+                                                      size: 18,
+                                                      color: palette.inkMuted,
                                                     ),
                                                     onPressed: () =>
-                                                        _showLinkedChecklistSheet(
-                                                      sc,
-                                                      linkedSituation,
-                                                      _selectedDay,
-                                                    ),
+                                                        _showScheduleDialog(
+                                                            existing: sc),
                                                   ),
-                                                IconButton(
-                                                  tooltip: '일정 수정',
-                                                  icon: const Icon(
-                                                    Icons.edit_outlined,
-                                                    size: 20,
-                                                  ),
-                                                  onPressed: () =>
-                                                      _showScheduleDialog(
-                                                          existing: sc),
-                                                ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                          Divider(
+                                            height: 1,
+                                            indent: 8,
+                                            endIndent: 8,
+                                            color: palette.subtleHairline,
+                                          ),
+                                        ],
                                       );
                                     }),
 
-                                    // --- 캘린더에 연동 표시되는 할 일(To-Do) 카드 (완료 시 취소선) ---
+                                    // --- 캘린더에 연동 표시되는 할 일(To-Do) 타임라인 행 ---
                                     ...dayTodos.map((todo) {
                                       final isOverdue =
                                           todo.isOverdueAt(DateTime.now());
-                                      return Card(
-                                        margin: const EdgeInsets.symmetric(
-                                            vertical: 4),
-                                        child: CheckboxListTile(
-                                          value: todo.isCompleted,
-                                          activeColor: Colors.teal,
-                                          controlAffinity:
-                                              ListTileControlAffinity.leading,
-                                          title: Text(
-                                            todo.title,
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              decoration: todo.isCompleted
-                                                  ? TextDecoration.lineThrough
-                                                  : null,
-                                              color: todo.isCompleted
-                                                  ? Colors.grey
-                                                  : (isOverdue
-                                                      ? Colors.redAccent
-                                                      : null),
+                                      return Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          CheckboxListTile(
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 0,
                                             ),
-                                          ),
-                                          subtitle: Text(
-                                            todo.dueTime != null
-                                                ? '할 일 · 마감 ${todo.dueTime}'
-                                                : '할 일 · 하루 종일',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: isOverdue
-                                                  ? Colors.redAccent
-                                                  : null,
+                                            checkboxShape:
+                                                const CircleBorder(),
+                                            value: todo.isCompleted,
+                                            activeColor: palette.todoAccent,
+                                            controlAffinity:
+                                                ListTileControlAffinity.leading,
+                                            title: Text(
+                                              todo.title,
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w500,
+                                                decoration: todo.isCompleted
+                                                    ? TextDecoration.lineThrough
+                                                    : null,
+                                                color: todo.isCompleted
+                                                    ? palette.inkMuted
+                                                    : (isOverdue
+                                                        ? palette.holidayRed
+                                                        : palette.inkPrimary),
+                                              ),
                                             ),
+                                            subtitle: Text(
+                                              todo.dueTime != null
+                                                  ? '할 일 · 마감 ${todo.dueTime}'
+                                                  : '할 일 · 하루 종일',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: isOverdue
+                                                    ? palette.holidayRed
+                                                    : palette.todoAccent,
+                                              ),
+                                            ),
+                                            onChanged: (val) {
+                                              HapticFeedback.lightImpact();
+                                              setState(() {
+                                                todo.toggleCompleted(
+                                                  val ?? false,
+                                                  DateTime.now(),
+                                                );
+                                              });
+                                              widget.onTodosChanged
+                                                  ?.call(widget.todos);
+                                            },
                                           ),
-                                          onChanged: (val) {
-                                            HapticFeedback.lightImpact();
-                                            setState(() {
-                                              todo.toggleCompleted(
-                                                val ?? false,
-                                                DateTime.now(),
-                                              );
-                                            });
-                                            widget.onTodosChanged
-                                                ?.call(widget.todos);
-                                          },
-                                        ),
+                                          Divider(
+                                            height: 1,
+                                            indent: 8,
+                                            endIndent: 8,
+                                            color: palette.subtleHairline,
+                                          ),
+                                        ],
                                       );
                                     }),
                                   ],
@@ -2417,10 +2648,11 @@ class _CalendarScreenState extends State<CalendarScreen>
               );
             },
           ),
-          floatingActionButton: FloatingActionButton.extended(
+          floatingActionButton: FloatingActionButton(
+            tooltip: '일정 추가',
+            shape: const CircleBorder(),
             onPressed: () => _showScheduleDialog(targetDate: _selectedDay),
-            icon: const Icon(Icons.add),
-            label: const Text('일정 추가'),
+            child: const Icon(Icons.add, size: 26),
           ),
         );
       },

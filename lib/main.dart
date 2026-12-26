@@ -2,6 +2,7 @@ import 'services/notification_service.dart';
 // ignore_for_file: unused_field
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +16,8 @@ import 'screens/todo_screen.dart';
 import 'services/app_diagnostic_logger.dart';
 import 'services/google_sync_service.dart';
 import 'services/storage_service.dart';
+import 'theme/app_theme.dart';
+import 'widgets/bygo_splash_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,7 +47,15 @@ void main() async {
     return false;
   };
   await NotificationService.instance.init();
-  runApp(const BygoApp());
+  final storage = StorageService();
+  final initialThemeMode = await storage.loadThemeMode();
+  final initialSeedColor = await storage.loadSeedColor();
+  runApp(
+    BygoApp(
+      initialThemeMode: initialThemeMode,
+      initialSeedColorValue: initialSeedColor,
+    ),
+  );
 }
 
 /// 준비시간 ~ 일정 시간 내에 동일한 상황(또는 태그)을 공유하는 상황 및 일정 묶음
@@ -59,7 +70,14 @@ class ActivePrepGroup {
 }
 
 class BygoApp extends StatefulWidget {
-  const BygoApp({super.key});
+  final ThemeMode initialThemeMode;
+  final int? initialSeedColorValue;
+
+  const BygoApp({
+    super.key,
+    this.initialThemeMode = ThemeMode.system,
+    this.initialSeedColorValue,
+  });
 
   @override
   State<BygoApp> createState() => _BygoAppState();
@@ -88,6 +106,8 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   String? _lastDailyResetKey;
   bool _showHomeWidgetPanel = false;
   int _currentIndex = 0;
+  int? _programmaticTargetPage;
+  String? _lastHomeWidgetDigest;
   bool _isLoaded = false;
 
   // --- 구글 캘린더 / 태스크 양방향 동기화 상태 ---
@@ -115,6 +135,10 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _themeMode = widget.initialThemeMode;
+    if (widget.initialSeedColorValue != null) {
+      _seedColorValue = widget.initialSeedColorValue!;
+    }
     WidgetsBinding.instance.addObserver(this);
     NotificationService.instance.onNotificationPayload.addListener(_handleNotificationPayload);
     _loadInitialData();
@@ -828,6 +852,9 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
 
   void _syncHomeWidget(List<ActivePrepGroup> activeGroups) {
     if (activeGroups.isEmpty) {
+      const emptyDigest = '{"hasActive":false}';
+      if (_lastHomeWidgetDigest == emptyDigest) return;
+      _lastHomeWidgetDigest = emptyDigest;
       _storage.syncHomeWidgetData(
         hasActivePrepSchedule: false,
         summaryText: '예정된 일정이 없습니다.',
@@ -842,6 +869,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       return '[${g.situation.name}] $schedNames - ${g.situation.checkedCount}/${g.situation.items.length}';
     }).toList();
 
+    final summaryText = summaryParts.join(' | ');
     final groupsJson = activeGroups.map((g) {
       return <String, dynamic>{
         'situationId': g.situation.id,
@@ -869,9 +897,17 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       };
     }).toList();
 
+    final digest = jsonEncode({
+      'hasActive': true,
+      'summaryText': summaryText,
+      'groups': groupsJson,
+    });
+    if (_lastHomeWidgetDigest == digest) return;
+    _lastHomeWidgetDigest = digest;
+
     _storage.syncHomeWidgetData(
       hasActivePrepSchedule: true,
-      summaryText: summaryParts.join(' | '),
+      summaryText: summaryText,
       activeGroupsJson: groupsJson,
     );
   }
@@ -1134,69 +1170,23 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     );
   }
 
-  ThemeData _buildTheme(Brightness brightness) {
-    final isBlackAndWhite =
-        _seedColorValue == SettingsScreen.blackAndWhiteColorValue;
-
-    if (isBlackAndWhite) {
-      final isDark = brightness == Brightness.dark;
-      final bwScheme = isDark
-          ? const ColorScheme.dark(
-              primary: Colors.white,
-              onPrimary: Colors.black,
-              primaryContainer: Color(0xFF2C2C2C),
-              onPrimaryContainer: Colors.white,
-              secondary: Color(0xFFD0D0D0),
-              onSecondary: Colors.black,
-              surface: Color(0xFF121212),
-              onSurface: Colors.white,
-              surfaceContainerHighest: Color(0xFF262626),
-            )
-          : const ColorScheme.light(
-              primary: Colors.black,
-              onPrimary: Colors.white,
-              primaryContainer: Color(0xFFE6E6E6),
-              onPrimaryContainer: Colors.black,
-              secondary: Color(0xFF333333),
-              onSecondary: Colors.white,
-              surface: Colors.white,
-              onSurface: Colors.black,
-              surfaceContainerHighest: Color(0xFFEEEEEE),
-            );
-
-      return ThemeData(
-        useMaterial3: true,
+  ThemeData _buildTheme(Brightness brightness) => AppTheme.build(
         brightness: brightness,
-        colorScheme: bwScheme,
-        scaffoldBackgroundColor: bwScheme.surface,
-        appBarTheme: AppBarTheme(
-          backgroundColor: bwScheme.surface,
-          foregroundColor: bwScheme.onSurface,
-          elevation: 0,
-        ),
+        seedColorValue: _seedColorValue,
+        blackAndWhiteColorValue: SettingsScreen.blackAndWhiteColorValue,
       );
-    }
-
-    return ThemeData(
-      useMaterial3: true,
-      brightness: brightness,
-      colorSchemeSeed: Color(_seedColorValue),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Bygo',
+      title: 'bygo',
       scaffoldMessengerKey: _messengerKey,
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
       theme: _buildTheme(Brightness.light),
       darkTheme: _buildTheme(Brightness.dark),
       home: !_isLoaded
-          ? const Scaffold(
-              body: Center(child: CircularProgressIndicator()),
-            )
+          ? const BygoSplashScreen()
           : Builder(
               builder: (innerContext) => PopScope(
                 canPop: false,
@@ -1221,12 +1211,29 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                   );
                 },
                 child: Scaffold(
+                resizeToAvoidBottomInset: false,
                 appBar: AppBar(
-                  title: const Text(
-                    'Bygo',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                  title: Text(
+                    const [
+                      '일정',
+                      '할 일',
+                      '상황 · 체크리스트',
+                      '설정',
+                    ][_currentIndex],
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.4,
+                    ),
                   ),
                   centerTitle: false,
+                  bottom: PreferredSize(
+                    preferredSize: const Size.fromHeight(1),
+                    child: Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: innerContext.bygoPalette.hairline,
+                    ),
+                  ),
                   actions: [
                     if (_currentIndex == 0)
                       ValueListenableBuilder<bool>(
@@ -1280,9 +1287,17 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                       child: PageView(
                         controller: _pageController,
                         onPageChanged: (idx) {
-                          setState(() => _currentIndex = idx);
+                          if (_programmaticTargetPage != null &&
+                              idx != _programmaticTargetPage) {
+                            return;
+                          }
+                          if (_currentIndex != idx) {
+                            setState(() => _currentIndex = idx);
+                          }
                           if (idx == 1 || idx == 2) {
-                            _evaluateScheduleLifecycle();
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              _evaluateScheduleLifecycle();
+                            });
                           }
                         },
                         children: [
@@ -1429,42 +1444,68 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-                bottomNavigationBar: NavigationBar(
-                  selectedIndex: _currentIndex,
-                  onDestinationSelected: (idx) {
-                    HapticFeedback.selectionClick();
-                    setState(() => _currentIndex = idx);
-                    if (idx == 1 || idx == 2) {
-                      _evaluateScheduleLifecycle();
-                    }
-                    _pageController.animateToPage(
-                      idx,
-                      duration: const Duration(milliseconds: 250),
-                      curve: Curves.easeOutCubic,
-                    );
-                  },
-                  destinations: const [
-                    NavigationDestination(
-                      icon: Icon(Icons.calendar_month_outlined),
-                      selectedIcon: Icon(Icons.calendar_month),
-                      label: '캘린더',
+                bottomNavigationBar: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: innerContext.bygoPalette.hairline,
+                        width: 1,
+                      ),
                     ),
-                    NavigationDestination(
-                      icon: Icon(Icons.task_alt_outlined),
-                      selectedIcon: Icon(Icons.task_alt),
-                      label: '할 일',
-                    ),
-                    NavigationDestination(
-                      icon: Icon(Icons.checklist_rtl_outlined),
-                      selectedIcon: Icon(Icons.checklist_rtl),
-                      label: '상황·체크리스트',
-                    ),
-                    NavigationDestination(
-                      icon: Icon(Icons.settings_outlined),
-                      selectedIcon: Icon(Icons.settings),
-                      label: '설정',
-                    ),
-                  ],
+                  ),
+                  child: NavigationBar(
+                    selectedIndex: _currentIndex,
+                    onDestinationSelected: (idx) {
+                      if (idx == _currentIndex) return;
+                      HapticFeedback.selectionClick();
+                      final distance = (idx - _currentIndex).abs();
+                      setState(() => _currentIndex = idx);
+                      if (idx == 1 || idx == 2) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _evaluateScheduleLifecycle();
+                        });
+                      }
+                      if (distance > 1) {
+                        _programmaticTargetPage = null;
+                        _pageController.jumpToPage(idx);
+                      } else {
+                        _programmaticTargetPage = idx;
+                        _pageController
+                            .animateToPage(
+                              idx,
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                            )
+                            .whenComplete(() {
+                          if (_programmaticTargetPage == idx) {
+                            _programmaticTargetPage = null;
+                          }
+                        });
+                      }
+                    },
+                    destinations: const [
+                      NavigationDestination(
+                        icon: Icon(Icons.calendar_month_outlined),
+                        selectedIcon: Icon(Icons.calendar_month),
+                        label: '캘린더',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.task_alt_outlined),
+                        selectedIcon: Icon(Icons.task_alt),
+                        label: '할 일',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.checklist_rtl_outlined),
+                        selectedIcon: Icon(Icons.checklist_rtl),
+                        label: '상황',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.settings_outlined),
+                        selectedIcon: Icon(Icons.settings),
+                        label: '설정',
+                      ),
+                    ],
+                  ),
                 ),
               ),
               ),
