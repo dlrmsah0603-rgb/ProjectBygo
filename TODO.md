@@ -1,13 +1,13 @@
 # Project Bygo 개발 TODO 리스트
 
 > 출처: [Gemini Notebook: Project Bygo](https://gemini.google.com/notebook/251da4cf-9909-4026-a2d5-ba81124b46e7)  
-> 최종 갱신: 2026-12-27 (가벼운 할 일 / 리프레시 태스크 기능 구현 완료)
+> 최종 갱신: 2026-12-28 (Android 네이티브 스플래시 멈춤 1차 수정 반영 · 실기기 모니터링 중)
 
 ---
 
 ## 🔥 Priority 1: High (핵심 버그 · 데이터 정합성)
 
-- [ ] 가끔 시작화면에서 넘어가지 않는 버그 아직 존재
+- [ ] **가끔 시작화면(Android 네이티브 스플래시)에서 넘어가지 않는 버그 실기기 모니터링** *(1차 수정 반영: `MainActivity.kt` `setApplicationNightMode()` 중복 호출 네이티브 `SharedPreferences` 가드 및 `main.dart` `runApp()` 즉시 실행·첫 프레임 이후 테마 동기화 적용 / `activity-alias` 아이콘 전환은 유지 — 재현 시 `activity-alias` 제거 검토)*
 
 ---
 

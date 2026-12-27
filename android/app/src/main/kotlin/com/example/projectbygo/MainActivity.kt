@@ -14,6 +14,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val THEME_CHANNEL = "com.bygo.app/theme"
+        private const val THEME_PREFS_NAME = "bygo_native_theme_prefs"
+        private const val KEY_LAST_APP_THEME_MODE = "last_app_theme_mode"
         private const val DARK_ALIAS_SUFFIX = ".MainActivityDark"
         private const val LIGHT_ALIAS_SUFFIX = ".MainActivityLight"
     }
@@ -42,15 +44,24 @@ class MainActivity : FlutterActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             return false
         }
+        val normalizedMode = when (mode) {
+            "light", "dark" -> mode
+            else -> "system"
+        }
         return try {
+            val prefs = getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_LAST_APP_THEME_MODE, null) == normalizedMode) {
+                return false
+            }
             val uiModeManager =
                 getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager ?: return false
-            val nightMode = when (mode) {
+            val nightMode = when (normalizedMode) {
                 "light" -> UiModeManager.MODE_NIGHT_NO
                 "dark" -> UiModeManager.MODE_NIGHT_YES
                 else -> UiModeManager.MODE_NIGHT_AUTO
             }
             uiModeManager.setApplicationNightMode(nightMode)
+            prefs.edit().putString(KEY_LAST_APP_THEME_MODE, normalizedMode).apply()
             true
         } catch (_: Throwable) {
             false

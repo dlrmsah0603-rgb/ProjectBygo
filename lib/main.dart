@@ -21,7 +21,7 @@ import 'services/storage_service.dart';
 import 'theme/app_theme.dart';
 import 'widgets/bygo_splash_screen.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final previousFlutterOnError = FlutterError.onError;
   FlutterError.onError = (details) {
@@ -49,11 +49,8 @@ void main() async {
     return false;
   };
   final storage = StorageService();
-  final startupTheme = await loadBootstrapThemePrefs(storage: storage);
   runApp(
     BygoApp(
-      initialThemeMode: startupTheme.themeMode,
-      initialSeedColorValue: startupTheme.seedColorValue,
       storageService: storage,
     ),
   );
@@ -176,7 +173,6 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     super.initState();
     _storage = widget.storageService ?? StorageService();
     _themeMode = widget.initialThemeMode;
-    unawaited(NativeThemeService.instance.syncAppThemeMode(_themeMode));
     if (widget.initialSeedColorValue != null) {
       _seedColorValue = widget.initialSeedColorValue!;
     }
@@ -456,6 +452,13 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
             _isLoaded = true;
           });
           _bumpSettingsVersion();
+          final resolvedThemeMode = loadedSnapshot.themeMode;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            unawaited(
+              NativeThemeService.instance.syncAppThemeMode(resolvedThemeMode),
+            );
+          });
         } else {
           setState(() {
             if (!_isLoaded && _situations.isEmpty && snapshot != null) {
