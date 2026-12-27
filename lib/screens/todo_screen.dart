@@ -10,6 +10,30 @@ enum _TodoTabMode { todos, refresh }
 
 enum _RefreshSortOrder { newest, shortestFirst, longestFirst }
 
+class _TodoDateGroup {
+  final String key;
+  final DateTime? dueDate;
+  final List<TodoItem> items;
+
+  const _TodoDateGroup({
+    required this.key,
+    required this.dueDate,
+    required this.items,
+  });
+}
+
+class _DateSemanticBadge {
+  final String label;
+  final Color textColor;
+  final Color backgroundColor;
+
+  const _DateSemanticBadge({
+    required this.label,
+    required this.textColor,
+    required this.backgroundColor,
+  });
+}
+
 class TodoScreen extends StatefulWidget {
   final List<TodoItem> todos;
   final List<RefreshTask> refreshTasks;
@@ -67,6 +91,8 @@ class _TodoScreenState extends State<TodoScreen>
   bool _isCompletedExpanded = false;
   bool _isRefreshOngoingExpanded = true;
   bool _isRefreshCompletedExpanded = false;
+  final Set<String> _collapsedOngoingDateKeys = <String>{};
+  final Set<String> _collapsedCompletedDateKeys = <String>{};
   bool _localSyncing = false;
   late List<RefreshTask> _refreshTasks;
 
@@ -678,6 +704,9 @@ class _TodoScreenState extends State<TodoScreen>
                           lastEditedTime: DateTime.now(),
                         ),
                       );
+                      _isOngoingExpanded = true;
+                      _collapsedOngoingDateKeys
+                          .remove(_dateGroupKey(selectedDueDate));
                     } else {
                       existing.title = title;
                       existing.dueDate = selectedDueDate;
@@ -697,6 +726,10 @@ class _TodoScreenState extends State<TodoScreen>
                       existing.reminderMinutesBefore = reminderMinutesBefore;
                       existing.subItems = subItems;
                       existing.markUpdated();
+                      if (!existing.isCompleted) {
+                        _collapsedOngoingDateKeys
+                            .remove(_dateGroupKey(selectedDueDate));
+                      }
                     }
 
                     _notifyParent();
@@ -712,13 +745,138 @@ class _TodoScreenState extends State<TodoScreen>
     );
   }
 
-  String _formatDateHeader(DateTime? d) {
+  String _dateGroupKey(DateTime? d) {
+    if (d == null) return 'none';
+    final y = d.year.toString().padLeft(4, '0');
+    final m = d.month.toString().padLeft(2, '0');
+    final day = d.day.toString().padLeft(2, '0');
+    return '$y-$m-$day';
+  }
+
+  String _formatDateHeader(DateTime? d, DateTime now) {
     if (d == null) return '기한 없음';
     const weekdays = ['', '월', '화', '수', '목', '금', '토', '일'];
+    if (d.year == now.year) {
+      return '${d.month}월 ${d.day}일 (${weekdays[d.weekday]})';
+    }
     return '${d.year}년 ${d.month}월 ${d.day}일 (${weekdays[d.weekday]})';
   }
 
-  Widget _buildTodoCard(TodoItem todo, DateTime now) {
+  List<_TodoDateGroup> _groupTodosByDate(List<TodoItem> list) {
+    final sorted = _sortTodos(list);
+    final groups = <_TodoDateGroup>[];
+    String? lastKey;
+
+    for (final todo in sorted) {
+      final key = _dateGroupKey(todo.dueDate);
+      if (key != lastKey) {
+        lastKey = key;
+        groups.add(
+          _TodoDateGroup(
+            key: key,
+            dueDate: todo.dueDate,
+            items: <TodoItem>[todo],
+          ),
+        );
+      } else {
+        groups.last.items.add(todo);
+      }
+    }
+    return groups;
+  }
+
+  _DateSemanticBadge? _buildSemanticBadge(
+    DateTime? dueDate,
+    DateTime now,
+    BygoPalette palette,
+    ColorScheme scheme,
+    bool isDark, {
+    required bool isCompletedSection,
+  }) {
+    if (isCompletedSection || dueDate == null) return null;
+    final dueUtc = DateTime.utc(dueDate.year, dueDate.month, dueDate.day);
+    final todayUtc = DateTime.utc(now.year, now.month, now.day);
+    final diffDays = dueUtc.difference(todayUtc).inDays;
+
+    if (diffDays < 0) {
+      return _DateSemanticBadge(
+        label: '지연 D+${-diffDays}',
+        textColor: palette.holidayRed,
+        backgroundColor: palette.holidayBg,
+      );
+    }
+    if (diffDays == 0) {
+      return _DateSemanticBadge(
+        label: '오늘',
+        textColor: scheme.onPrimary,
+        backgroundColor: scheme.primary,
+      );
+    }
+    if (diffDays == 1) {
+      return _DateSemanticBadge(
+        label: '내일',
+        textColor: scheme.primary,
+        backgroundColor: scheme.primary.withValues(alpha: isDark ? 0.22 : 0.12),
+      );
+    }
+    return null;
+  }
+
+  Widget _buildExpandCollapseAllButton({
+    required Key key,
+    required List<_TodoDateGroup> groups,
+    required Set<String> collapsedSet,
+    required BygoPalette palette,
+  }) {
+    final allCollapsed = groups.every((g) => collapsedSet.contains(g.key));
+    return Material(
+      color: palette.subtleSurface,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(999),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() {
+            final keys = groups.map((g) => g.key);
+            if (allCollapsed) {
+              collapsedSet.removeAll(keys);
+            } else {
+              collapsedSet.addAll(keys);
+            }
+          });
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                allCollapsed ? Icons.unfold_more : Icons.unfold_less,
+                size: 14,
+                color: palette.inkSecondary,
+              ),
+              const SizedBox(width: 2),
+              Text(
+                allCollapsed ? '전체 펼치기' : '전체 접기',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: palette.inkSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTodoCard(
+    TodoItem todo,
+    DateTime now, {
+    bool showBottomDivider = true,
+  }) {
     final isOverdue = todo.isOverdueAt(now);
     final scheme = Theme.of(context).colorScheme;
 
@@ -726,7 +884,7 @@ class _TodoScreenState extends State<TodoScreen>
       key: ValueKey('todo_${todo.id}'),
       direction: DismissDirection.horizontal,
       background: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         padding: const EdgeInsets.symmetric(horizontal: 20),
         alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
@@ -736,7 +894,7 @@ class _TodoScreenState extends State<TodoScreen>
         child: const Icon(Icons.delete_outline, color: Colors.white),
       ),
       secondaryBackground: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         padding: const EdgeInsets.symmetric(horizontal: 20),
         alignment: Alignment.centerRight,
         decoration: BoxDecoration(
@@ -766,8 +924,8 @@ class _TodoScreenState extends State<TodoScreen>
                       leading: Checkbox(
                         shape: const CircleBorder(),
                         value: todo.isCompleted,
-                        activeColor: palette.inkPrimary,
-                        checkColor: palette.canvas,
+                        activeColor: scheme.primary,
+                        checkColor: scheme.onPrimary,
                         side: BorderSide(
                           color: isOverdue
                               ? palette.holidayRed
@@ -891,17 +1049,22 @@ class _TodoScreenState extends State<TodoScreen>
                       onTap: () => _showTodoDialog(existing: todo),
                     ),
 
-                    // 세부 사항(Sub-tasks) 개별 체크 리스트 (소프트 카드 박스)
+                    // 세부 사항(Sub-tasks) 개별 체크 리스트 (바깥 날짜 카드와 톤 분리)
                     if (todo.hasSubItems)
                       Container(
+                        key: ValueKey('todo_subitems_${todo.id}'),
                         margin: const EdgeInsets.fromLTRB(56, 0, 12, 8),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color: palette.cardSurface,
-                          borderRadius: BorderRadius.circular(12),
+                          color: palette.subtleSurface,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: palette.hairline,
+                            width: 0.8,
+                          ),
                         ),
                         child: Column(
                           children: todo.subItems.map((sub) {
@@ -954,12 +1117,13 @@ class _TodoScreenState extends State<TodoScreen>
                   ],
                 ),
               ),
-              Divider(
-                height: 1,
-                indent: 20,
-                endIndent: 20,
-                color: palette.subtleHairline,
-              ),
+              if (showBottomDivider)
+                Divider(
+                  height: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: palette.subtleHairline,
+                ),
             ],
           );
         },
@@ -967,37 +1131,158 @@ class _TodoScreenState extends State<TodoScreen>
     );
   }
 
-  List<Widget> _buildDateGroupedItems(List<TodoItem> list, DateTime now) {
-    final sorted = _sortTodos(list);
-    final widgets = <Widget>[];
-    String? lastHeader;
+  List<Widget> _buildDateGroupedCards({
+    required List<_TodoDateGroup> groups,
+    required DateTime now,
+    required bool isCompletedSection,
+    required BygoPalette palette,
+    required ColorScheme scheme,
+    required bool isDark,
+  }) {
+    final sectionPrefix = isCompletedSection ? 'completed' : 'ongoing';
+    final collapsedSet = isCompletedSection
+        ? _collapsedCompletedDateKeys
+        : _collapsedOngoingDateKeys;
 
-    for (final todo in sorted) {
-      final header = _formatDateHeader(todo.dueDate);
-      if (header != lastHeader) {
-        lastHeader = header;
-        final isHeaderOverdue = !todo.isCompleted &&
-            todo.dueDate != null &&
-            DateTime(todo.dueDate!.year, todo.dueDate!.month,
-                    todo.dueDate!.day, 23, 59, 59)
-                .isBefore(now);
-        widgets.add(
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: Text(
-              header,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: isHeaderOverdue ? Colors.redAccent : Colors.grey.shade700,
-              ),
+    return groups.map((group) {
+      final isCollapsed = collapsedSet.contains(group.key);
+      final badge = _buildSemanticBadge(
+        group.dueDate,
+        now,
+        palette,
+        scheme,
+        isDark,
+        isCompletedSection: isCompletedSection,
+      );
+      final isOverdueHeader = !isCompletedSection &&
+          group.dueDate != null &&
+          DateTime(
+            group.dueDate!.year,
+            group.dueDate!.month,
+            group.dueDate!.day,
+            23,
+            59,
+            59,
+          ).isBefore(now);
+
+      return Container(
+        key: ValueKey('todo_date_card_${sectionPrefix}_${group.key}'),
+        margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        decoration: BoxDecoration(
+          color: palette.cardSurface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: palette.hairline, width: 1),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(13),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                InkWell(
+                  key: ValueKey(
+                    'todo_date_header_${sectionPrefix}_${group.key}',
+                  ),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      if (isCollapsed) {
+                        collapsedSet.remove(group.key);
+                      } else {
+                        collapsedSet.add(group.key);
+                      }
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    child: Row(
+                      children: [
+                        if (badge != null) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: badge.backgroundColor,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              badge.label,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: badge.textColor,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: Text(
+                            _formatDateHeader(group.dueDate, now),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: isOverdueHeader
+                                  ? palette.holidayRed
+                                  : palette.inkPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.subtleSurface,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${group.items.length}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: palette.inkSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          isCollapsed
+                              ? Icons.keyboard_arrow_down
+                              : Icons.keyboard_arrow_up,
+                          size: 18,
+                          color: palette.inkMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (!isCollapsed) ...[
+                  Divider(height: 1, color: palette.subtleHairline),
+                  for (int i = 0; i < group.items.length; i++)
+                    _buildTodoCard(
+                      group.items[i],
+                      now,
+                      showBottomDivider: i < group.items.length - 1,
+                    ),
+                ],
+              ],
             ),
           ),
-        );
-      }
-      widgets.add(_buildTodoCard(todo, now));
-    }
-    return widgets;
+        ),
+      );
+    }).toList();
   }
 
   List<RefreshTask> _sortRefreshTasks(List<RefreshTask> list) {
@@ -1776,6 +2061,9 @@ class _TodoScreenState extends State<TodoScreen>
         _activeTodos.where((t) => !t.isCompleted).toList();
     final completedTodos =
         _activeTodos.where((t) => t.isCompleted).toList();
+    final ongoingGroups = _groupTodosByDate(ongoingTodos);
+    final completedGroups = _groupTodosByDate(completedTodos);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isRefreshMode = _activeMode == _TodoTabMode.refresh;
 
     return ValueListenableBuilder<bool>(
@@ -1895,6 +2183,18 @@ class _TodoScreenState extends State<TodoScreen>
                                     ),
                                   ),
                                 ),
+                                if (_isOngoingExpanded &&
+                                    ongoingGroups.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  _buildExpandCollapseAllButton(
+                                    key: const ValueKey(
+                                      'todo_toggle_all_ongoing',
+                                    ),
+                                    groups: ongoingGroups,
+                                    collapsedSet: _collapsedOngoingDateKeys,
+                                    palette: palette,
+                                  ),
+                                ],
                                 if (showSyncButton) ...[
                                   const SizedBox(width: 4),
                                   IconButton(
@@ -1933,7 +2233,14 @@ class _TodoScreenState extends State<TodoScreen>
                                 ),
                               )
                             else
-                              ..._buildDateGroupedItems(ongoingTodos, now),
+                              ..._buildDateGroupedCards(
+                                groups: ongoingGroups,
+                                now: now,
+                                isCompletedSection: false,
+                                palette: palette,
+                                scheme: scheme,
+                                isDark: isDark,
+                              ),
 
                           Padding(
                             padding: const EdgeInsets.symmetric(
@@ -1945,41 +2252,57 @@ class _TodoScreenState extends State<TodoScreen>
 
                           // --- [완료됨] 섹션 헤더 ---
                           Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 4,
-                            ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _isCompletedExpanded =
-                                    !_isCompletedExpanded);
-                              },
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 6),
-                                child: Row(
-                                  children: [
-                                    Text(
-                                      '완료됨 (${completedTodos.length})',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: palette.inkPrimary,
+                            padding: const EdgeInsets.fromLTRB(20, 4, 16, 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _isCompletedExpanded =
+                                          !_isCompletedExpanded);
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 6,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Text(
+                                            '완료됨 (${completedTodos.length})',
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                              color: palette.inkPrimary,
+                                            ),
+                                          ),
+                                          const Spacer(),
+                                          Icon(
+                                            _isCompletedExpanded
+                                                ? Icons.keyboard_arrow_up
+                                                : Icons.keyboard_arrow_down,
+                                            color: palette.inkMuted,
+                                            size: 20,
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    const Spacer(),
-                                    Icon(
-                                      _isCompletedExpanded
-                                          ? Icons.keyboard_arrow_up
-                                          : Icons.keyboard_arrow_down,
-                                      color: palette.inkMuted,
-                                      size: 20,
-                                    ),
-                                  ],
+                                  ),
                                 ),
-                              ),
+                                if (_isCompletedExpanded &&
+                                    completedGroups.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  _buildExpandCollapseAllButton(
+                                    key: const ValueKey(
+                                      'todo_toggle_all_completed',
+                                    ),
+                                    groups: completedGroups,
+                                    collapsedSet: _collapsedCompletedDateKeys,
+                                    palette: palette,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                           if (_isCompletedExpanded)
@@ -1995,7 +2318,14 @@ class _TodoScreenState extends State<TodoScreen>
                                 ),
                               )
                             else
-                              ..._buildDateGroupedItems(completedTodos, now),
+                              ..._buildDateGroupedCards(
+                                groups: completedGroups,
+                                now: now,
+                                isCompletedSection: true,
+                                palette: palette,
+                                scheme: scheme,
+                                isDark: isDark,
+                              ),
                         ],
                       ),
               ),

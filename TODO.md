@@ -29,7 +29,7 @@
 - [ ] **기기 화면 모드(라이트/다크) 연동 앱 아이콘 지원**
   - iOS 18+ `AppIcon.appiconset` `dark`/`tinted` 변형 추가 및 Android `<monochrome>` 테마 아이콘 레이어 추가 검토 *(Android `activity-alias` 동적 전환은 앱 강제 종료·런처 캐시 부작용 고려)*
 - [ ] **할 일 탭 UI/UX 시각적 개선**
-  - 상단 미니 요약·진행률 카드(`LinearProgressIndicator`), 카드형 리스트 및 `scheme.primary` 포인트 컬러 반영(B&W 무채색 유지), 날짜 헤더 시맨틱 배지(`오늘`/`내일`/`지연 D+N`), 빠른 필터 칩(`전체`/`오늘`/`지연`/`기한 없음`), 빈 상태 아이콘/문구 개선
+  - 상단 미니 요약·진행률 카드(`LinearProgressIndicator`), 빠른 필터 칩(`전체`/`오늘`/`지연`/`기한 없음`), 빈 상태 아이콘/문구 개선
 
 ---
 
@@ -53,3 +53,4 @@
 - [x] **가끔 시작 화면에서 넘어가지 않는 버그 수정** (`main()`에서 `NotificationService.init()` 블로킹 호출 제거 및 `loadBootstrapThemePrefs()` 500ms 타임아웃/폴백 적용, `StorageService.loadStartupData()` 단일 `prefs` 기반 재시도/타임아웃 도입 및 `_backupCorruptedRaw` 2초 쓰기 타임아웃, `NotificationService` 타임아웃·예외 격리·동시 호출 병합 및 pending 기반 취소 최적화, `SettingsScreen.ensureSyncPrefsLoaded()` 불필요한 디스크 쓰기 제거·호출 병합·재시도 가능화, `BygoApp` `_loadInitialData()` `try/catch/finally`·저장소 실패 시 덮어쓰기 차단 및 재시도 배너(`다시 불러오기`)·`_handleNotificationPayload()` 가드, `BygoSplashScreen` 이미지 로드 폴백 및 `test/startup_resilience_test.dart` 회귀 테스트 추가)
 - [x] **가벼운 할 일 (리프레시 태스크) 기능 추가** (`RefreshTask` 전용 모델로 Google Tasks·캘린더·알림과 완전 격리, `TodoScreen` 상단 세그먼트 토글(`할 일` | `리프레시`, 항상 `할 일` 시작)·빈 상태 시작·정렬 칩(`최신순`/`짧은 순`/`긴 순`)·`진행 중`/`완료됨` 접기 섹션·원형 `+` FAB 모드별 분기, 소요 시간 프리셋(5·10·15·30분)+직접 분 입력·태그·메모·반복(`n일`/`n주`/`n개월`, `dailyResetTime` 기준 자동 복귀/말일 보정), 스와이프 삭제+실행 취소, `StorageService` 저장/백업/복원(`version: 3` 하위 호환 유지) 및 `test/refresh_task_test.dart` 추가)
 - [x] **다중 일(종료 날짜) 일정 생성·연속 가로 바 표시·Google 동기화 및 캘린더 `'오늘'` 버튼 위치 이동** (`Schedule.endDate` 추가 및 종일/시간 지정·반복 지원, `CalendarWeekLayout` 주 단위 혼합 레인 패킹 엔진 및 `TableCalendar` 위 연속 가로 바 렌더링, 회차 시작일 기준 체크리스트 공유·알림/정각 초기화 1회 실행, `GoogleSyncService` 양방향 매핑, 상단 바 `'오늘'` 버튼 `검색 → 동기화 → 오늘` 순으로 우측 끝 이동, `test/multi_day_schedule_test.dart` 및 `test/google_sync_service_test.dart` 테스트 추가)
+- [x] **할 일 탭 날짜별 접기·전체 접기/펼치기·시맨틱 배지·카드형 그룹 UI** (`진행 중`·`완료됨` 섹션별 독립 인메모리 접기 상태, 섹션 헤더 `전체 접기`/`전체 펼치기` 버튼, `cardSurface` 날짜 카드 + `subtleSurface` 세부 사항 박스 톤 분리, `진행 중` 전용 `지연 D+N`/`오늘`/`내일` 배지, 새 할 일 추가·진행 중 마감일 변경 시 해당 날짜 자동 펼침, `test/todo_date_collapse_test.dart` 추가)
