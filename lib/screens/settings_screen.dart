@@ -961,7 +961,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                     GoogleSyncService.instance.connectedEmail;
 
                 return ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    16,
+                    20,
+                    32 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   children: [
                     // --- 1. GOOGLE 연동 ---
                     _buildSectionGroup(
