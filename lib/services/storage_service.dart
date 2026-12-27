@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/refresh_task_model.dart';
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../models/todo_model.dart';
@@ -45,6 +46,7 @@ class StartupDataSnapshot {
   final StorageLoadResult<Schedule> schedulesResult;
   final StorageLoadResult<Situation> situationsResult;
   final StorageLoadResult<TodoItem> todosResult;
+  final StorageLoadResult<RefreshTask> refreshTasksResult;
   final ThemeMode themeMode;
   final int seedColorValue;
   final bool showTips;
@@ -61,6 +63,7 @@ class StartupDataSnapshot {
     required this.schedulesResult,
     required this.situationsResult,
     required this.todosResult,
+    this.refreshTasksResult = const StorageLoadResult<RefreshTask>(items: []),
     required this.themeMode,
     required this.seedColorValue,
     required this.showTips,
@@ -202,6 +205,7 @@ class StorageService {
   static const String _keyCalendarSelectedTags = 'bygo_calendar_selected_tags';
   static const String _keyCalendarShowTodos = 'bygo_calendar_show_todos';
   static const String _keyShowKoreanHolidays = 'bygo_show_korean_holidays';
+  static const String _keyRefreshTasks = 'bygo_refresh_tasks';
 
   static const MethodChannel _widgetChannel =
       MethodChannel('com.bygo.app/widget');
@@ -245,6 +249,11 @@ class StorageService {
         errorMessage: '저장소를 불러오지 못했습니다.',
       ),
       todosResult: const StorageLoadResult<TodoItem>(
+        items: [],
+        hasError: true,
+        errorMessage: '저장소를 불러오지 못했습니다.',
+      ),
+      refreshTasksResult: const StorageLoadResult<RefreshTask>(
         items: [],
         hasError: true,
         errorMessage: '저장소를 불러오지 못했습니다.',
@@ -334,6 +343,7 @@ class StorageService {
       final schedulesResult = await _loadSchedulesFromPrefs(prefs);
       final situationsResult = await _loadSituationsFromPrefs(prefs);
       final todosResult = await _loadTodosFromPrefs(prefs);
+      final refreshTasksResult = await _loadRefreshTasksFromPrefs(prefs);
 
       bool showTips = true;
       bool showKoreanHolidays = true;
@@ -374,6 +384,7 @@ class StorageService {
         schedulesResult: schedulesResult,
         situationsResult: situationsResult,
         todosResult: todosResult,
+        refreshTasksResult: refreshTasksResult,
         themeMode: _readThemeModeFromPrefs(prefs),
         seedColorValue: _readSeedColorFromPrefs(prefs),
         showTips: showTips,
@@ -755,6 +766,122 @@ class StorageService {
     }
   }
 
+  // --- 3-B. 리프레시 태스크(RefreshTasks) 저장 및 불러오기 ---
+  Future<StorageLoadResult<RefreshTask>> _loadRefreshTasksFromPrefs(
+    SharedPreferences prefs,
+  ) async {
+    try {
+      final raw = prefs.getString(_keyRefreshTasks);
+      if (raw == null || raw.isEmpty) {
+        return const StorageLoadResult<RefreshTask>(items: []);
+      }
+
+      final dynamic decoded;
+      try {
+        decoded = jsonDecode(raw);
+      } catch (e) {
+        final backupKey =
+            await _backupCorruptedRaw(prefs, _keyRefreshTasks, raw);
+        debugPrint('[StorageService] loadRefreshTasks JSON decode error: $e');
+        return StorageLoadResult<RefreshTask>(
+          items: const [],
+          hasError: true,
+          errorMessage: _formatCorruptedMessage(
+            label: '리프레시 태스크',
+            backupKey: backupKey,
+          ),
+          rawBackupKey: backupKey,
+        );
+      }
+
+      if (decoded is! List) {
+        final backupKey =
+            await _backupCorruptedRaw(prefs, _keyRefreshTasks, raw);
+        debugPrint(
+          '[StorageService] loadRefreshTasks expected List, got ${decoded.runtimeType}',
+        );
+        return StorageLoadResult<RefreshTask>(
+          items: const [],
+          hasError: true,
+          errorMessage: _formatCorruptedMessage(
+            label: '리프레시 태스크',
+            backupKey: backupKey,
+            invalidStructure: true,
+          ),
+          rawBackupKey: backupKey,
+        );
+      }
+
+      final items = <RefreshTask>[];
+      int skipped = 0;
+      for (final item in decoded) {
+        try {
+          if (item is! Map) {
+            throw const FormatException('RefreshTask is not a Map');
+          }
+          items.add(RefreshTask.fromJson(Map<String, dynamic>.from(item)));
+        } catch (e) {
+          skipped++;
+          debugPrint('[StorageService] Skipped corrupted refresh task: $e');
+        }
+      }
+
+      if (skipped > 0) {
+        final backupKey =
+            await _backupCorruptedRaw(prefs, _keyRefreshTasks, raw);
+        return StorageLoadResult<RefreshTask>(
+          items: items,
+          hasError: true,
+          skippedItemCount: skipped,
+          errorMessage: _formatCorruptedMessage(
+            label: '리프레시 태스크',
+            backupKey: backupKey,
+            skippedCount: skipped,
+          ),
+          rawBackupKey: backupKey,
+        );
+      }
+
+      return StorageLoadResult<RefreshTask>(items: items);
+    } catch (e) {
+      debugPrint('[StorageService] loadRefreshTasks unexpected error: $e');
+      return const StorageLoadResult<RefreshTask>(
+        items: [],
+        hasError: true,
+        errorMessage: '리프레시 태스크 데이터를 불러오는 중 오류가 발생했습니다.',
+      );
+    }
+  }
+
+  Future<StorageLoadResult<RefreshTask>> loadRefreshTasksWithStatus() async {
+    try {
+      final prefs = await _prefsProvider();
+      return await _loadRefreshTasksFromPrefs(prefs);
+    } catch (e) {
+      debugPrint('[StorageService] loadRefreshTasks unexpected error: $e');
+      return const StorageLoadResult<RefreshTask>(
+        items: [],
+        hasError: true,
+        errorMessage: '리프레시 태스크 데이터를 불러오는 중 오류가 발생했습니다.',
+      );
+    }
+  }
+
+  Future<List<RefreshTask>> loadRefreshTasks() async {
+    return (await loadRefreshTasksWithStatus()).items;
+  }
+
+  Future<bool> saveRefreshTasks(List<RefreshTask> tasks) async {
+    try {
+      final prefs = await _prefsProvider();
+      final encoded = jsonEncode(tasks.map((t) => t.toJson()).toList());
+      return await _setString(prefs, _keyRefreshTasks, encoded);
+    } catch (e) {
+      debugPrint('[StorageService] saveRefreshTasks error: $e');
+      return false;
+    }
+  }
+
   // --- 4. 테마 모드(ThemeMode) 설정 ---
   Future<ThemeMode> loadThemeMode() async {
     try {
@@ -964,6 +1091,7 @@ class StorageService {
     final schedules = await loadSchedules();
     final situations = await loadSituations();
     final todos = await loadTodos();
+    final refreshTasks = await loadRefreshTasks();
     final themeMode = await loadThemeMode();
     final seedColor = await loadSeedColor();
     final showTips = await loadShowTips();
@@ -978,6 +1106,7 @@ class StorageService {
       'schedules': schedules.map((s) => s.toJson()).toList(),
       'situations': situations.map((s) => s.toJson()).toList(),
       'todos': todos.map((t) => t.toJson()).toList(),
+      'refreshTasks': refreshTasks.map((r) => r.toJson()).toList(),
       'themeMode': themeMode == ThemeMode.light
           ? 'light'
           : (themeMode == ThemeMode.dark ? 'dark' : 'system'),
@@ -1094,14 +1223,20 @@ class StorageService {
               decoded['situations'] is! List) ||
           (decoded.containsKey('todos') &&
               decoded['todos'] != null &&
-              decoded['todos'] is! List)) {
+              decoded['todos'] is! List) ||
+          (decoded.containsKey('refreshTasks') &&
+              decoded['refreshTasks'] != null &&
+              decoded['refreshTasks'] is! List)) {
         return false;
       }
 
       final hasSchedules = decoded['schedules'] is List;
       final hasSituations = decoded['situations'] is List;
       final hasTodos = decoded['todos'] is List;
-      if (!hasSchedules && !hasSituations && !hasTodos) return false;
+      final hasRefreshTasks = decoded['refreshTasks'] is List;
+      if (!hasSchedules && !hasSituations && !hasTodos && !hasRefreshTasks) {
+        return false;
+      }
 
       // 1단계: 모든 섹션을 임시 모델로 먼저 완전히 파싱/검증 (부분 덮어쓰기 방지)
       List<Schedule>? parsedSchedules;
@@ -1131,6 +1266,16 @@ class StorageService {
             throw const FormatException('TodoItem entry must be a Map');
           }
           return TodoItem.fromJson(Map<String, dynamic>.from(e));
+        }).toList();
+      }
+
+      List<RefreshTask>? parsedRefreshTasks;
+      if (hasRefreshTasks) {
+        parsedRefreshTasks = (decoded['refreshTasks'] as List).map((e) {
+          if (e is! Map) {
+            throw const FormatException('RefreshTask entry must be a Map');
+          }
+          return RefreshTask.fromJson(Map<String, dynamic>.from(e));
         }).toList();
       }
 
@@ -1170,6 +1315,8 @@ class StorageService {
         if (parsedSituations != null)
           _keySituations: prefs.get(_keySituations),
         if (parsedTodos != null) _keyTodos: prefs.get(_keyTodos),
+        if (parsedRefreshTasks != null)
+          _keyRefreshTasks: prefs.get(_keyRefreshTasks),
         if (parsedThemeMode != null) _keyThemeMode: prefs.get(_keyThemeMode),
         if (parsedSeedColor != null) _keySeedColor: prefs.get(_keySeedColor),
         if (parsedShowTips != null) _keyShowTips: prefs.get(_keyShowTips),
@@ -1194,6 +1341,9 @@ class StorageService {
         }
         if (allSaved && parsedTodos != null) {
           allSaved = allSaved && await saveTodos(parsedTodos);
+        }
+        if (allSaved && parsedRefreshTasks != null) {
+          allSaved = allSaved && await saveRefreshTasks(parsedRefreshTasks);
         }
         if (allSaved && parsedThemeMode != null) {
           allSaved = allSaved && await saveThemeMode(parsedThemeMode);
@@ -1244,6 +1394,7 @@ class StorageService {
       await prefs.remove(_keySchedules);
       await prefs.remove(_keySituations);
       await prefs.remove(_keyTodos);
+      await prefs.remove(_keyRefreshTasks);
       await prefs.remove(_keyResetExecutedKeys);
       await prefs.remove(_keyLastDailyResetKey);
     } catch (e) {
@@ -1390,12 +1541,15 @@ class StorageService {
         'schedules': prefs.containsKey('${_keySchedules}_corrupted_backup'),
         'situations': prefs.containsKey('${_keySituations}_corrupted_backup'),
         'todos': prefs.containsKey('${_keyTodos}_corrupted_backup'),
+        'refreshTasks':
+            prefs.containsKey('${_keyRefreshTasks}_corrupted_backup'),
       };
     } catch (_) {
       return const {
         'schedules': false,
         'situations': false,
         'todos': false,
+        'refreshTasks': false,
       };
     }
   }

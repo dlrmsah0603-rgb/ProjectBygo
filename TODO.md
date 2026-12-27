@@ -1,7 +1,7 @@
 # Project Bygo 개발 TODO 리스트
 
 > 출처: [Gemini Notebook: Project Bygo](https://gemini.google.com/notebook/251da4cf-9909-4026-a2d5-ba81124b46e7)  
-> 최종 갱신: 2026-12-27 (시작 화면 멈춤 버그 원인 분석 및 수정 완료)
+> 최종 갱신: 2026-12-27 (가벼운 할 일 / 리프레시 태스크 기능 구현 완료)
 
 ---
 
@@ -13,9 +13,6 @@
 
 ## 🚀 Priority 2: Medium (핵심 기능 확장)
 
-- [ ] **가벼운 할 일 (리프레시 태스크) 기능 추가**
-  - 집중력이 떨어지거나 쉬고 싶을 때 쇼츠·릴스·게임 대신 부담 없이 하나씩 지우며 환기하는 5~15분 마이크로 태스크 리스트
-  - 마감일/반복 압박 없는 초경량 등록, 할 일 탭 내 분리 배치(또는 섹션 전환), 랜덤 뽑기 추천 카드 및 소요 시간 구분 등 세부 스펙 구체화 예정
 - [ ] **홈 화면 네이티브 위젯(Widget) 구현** *(부분 구현: Flutter 측 `MethodChannel('com.bygo.app/widget')` 및 인앱 프리뷰 패널 존재, Android 네이티브 `AppWidgetProvider` 미구현)*
   - Android/iOS 네이티브 홈 위젯을 구현해 앱을 열지 않고도 당일 일정 및 체크리스트 달성률 확인/체크 지원
 - [ ] **습관(Habit) 관련 기능 추가** (루틴 반복, 스트릭 트래킹 등)
@@ -50,3 +47,4 @@
 - [x] **버그 리포트 메일용 자동 파일 첨부 / 포맷 작성 기능 추가** (`AppDiagnosticLogger` 민감 정보 마스킹 최근 50건 오류 수집, `BugReportService` 기기·앱·데이터 건수 진단 JSON 생성 및 선택적 백업 파일 첨부, `flutter_email_sender` → `share_plus` → 클립보드 복사 폴백, `SettingsScreen` 버그 리포트 다이얼로그 및 수신 이메일 `dlrmsah0603@gmail.com` 기본 지정)
 - [x] **`bygo` 리브랜딩·스플래시 화면, 테마 포인트 색상 강화 및 UX/성능 개선** (`e1b7d5a`: `A-2` Android Adaptive/iOS 런처 아이콘 및 앱명 `bygo`·캘린더 헤더 `일정`, Android 12+ 네이티브 스플래시 마크·하단 `bygo` 브랜딩 및 `runApp()` 전 테마 사전 로드로 초기 다크모드 깜빡임 제거, `AppTheme.build` 메모이제이션·전 탭 `AutomaticKeepAliveClientMixin`·`_syncHomeWidget` 중복 차단으로 탭 전환 지연 해결, 캘린더 미선택 셀 동일 RGB 투명 전환으로 날짜 선택 깜빡임 제거, 포인트 색상 8종 전면 반영(B&W 무채색 유지), `+` 다이얼로그 `autofocus` 제거 및 `resizeToAvoidBottomInset: false`)
 - [x] **가끔 시작 화면에서 넘어가지 않는 버그 수정** (`main()`에서 `NotificationService.init()` 블로킹 호출 제거 및 `loadBootstrapThemePrefs()` 500ms 타임아웃/폴백 적용, `StorageService.loadStartupData()` 단일 `prefs` 기반 재시도/타임아웃 도입 및 `_backupCorruptedRaw` 2초 쓰기 타임아웃, `NotificationService` 타임아웃·예외 격리·동시 호출 병합 및 pending 기반 취소 최적화, `SettingsScreen.ensureSyncPrefsLoaded()` 불필요한 디스크 쓰기 제거·호출 병합·재시도 가능화, `BygoApp` `_loadInitialData()` `try/catch/finally`·저장소 실패 시 덮어쓰기 차단 및 재시도 배너(`다시 불러오기`)·`_handleNotificationPayload()` 가드, `BygoSplashScreen` 이미지 로드 폴백 및 `test/startup_resilience_test.dart` 회귀 테스트 추가)
+- [x] **가벼운 할 일 (리프레시 태스크) 기능 추가** (`RefreshTask` 전용 모델로 Google Tasks·캘린더·알림과 완전 격리, `TodoScreen` 상단 세그먼트 토글(`할 일` | `리프레시`, 항상 `할 일` 시작)·빈 상태 시작·정렬 칩(`최신순`/`짧은 순`/`긴 순`)·`진행 중`/`완료됨` 접기 섹션·원형 `+` FAB 모드별 분기, 소요 시간 프리셋(5·10·15·30분)+직접 분 입력·태그·메모·반복(`n일`/`n주`/`n개월`, `dailyResetTime` 기준 자동 복귀/말일 보정), 스와이프 삭제+실행 취소, `StorageService` 저장/백업/복원(`version: 3` 하위 호환 유지) 및 `test/refresh_task_test.dart` 추가)

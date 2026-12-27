@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'models/refresh_task_model.dart';
 import 'models/schedule_model.dart';
 import 'models/situation_model.dart';
 import 'models/todo_model.dart';
@@ -123,6 +124,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   List<Schedule> _schedules = [];
   List<Situation> _situations = [];
   List<TodoItem> _todos = [];
+  List<RefreshTask> _refreshTasks = [];
   ThemeMode _themeMode = ThemeMode.system;
   int _seedColorValue = Colors.indigo.toARGB32();
   bool _showTips = true;
@@ -273,11 +275,13 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
           final schedules = loadedSnapshot.schedulesResult.items;
           final situations = loadedSnapshot.situationsResult.items;
           final todos = loadedSnapshot.todosResult.items;
+          final refreshTasks = loadedSnapshot.refreshTasksResult.items;
           setState(() {
             // 동기화 시 오프라인 삭제(tombstone)가 유실되지 않도록 isDeleted 항목을 메모리에 유지
             _schedules = schedules;
             _situations = situations;
             _todos = todos;
+            _refreshTasks = refreshTasks;
             _themeMode = loadedSnapshot.themeMode;
             _seedColorValue = loadedSnapshot.seedColorValue;
             _showTips = loadedSnapshot.showTips;
@@ -333,6 +337,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       if (snapshot.schedulesResult.hasError) snapshot.schedulesResult,
       if (snapshot.situationsResult.hasError) snapshot.situationsResult,
       if (snapshot.todosResult.hasError) snapshot.todosResult,
+      if (snapshot.refreshTasksResult.hasError) snapshot.refreshTasksResult,
     ];
     if (failedResults.isNotEmpty) {
       final allBackedUp = failedResults.every((r) => r.rawBackupSaved);
@@ -889,6 +894,18 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       if (_isGoogleTasksSynced) {
         _scheduleTasksAutoSync();
       }
+    }
+
+    // 0-C. 완료된 반복 리프레시 태스크가 다음 주기(하루 시작 시간 기준)에 도달했으면 자동 복귀
+    bool refreshTasksModified = false;
+    for (final task in _refreshTasks) {
+      if (task.checkAndReactivateIfDue(now, dailyResetTime: _dailyResetTime)) {
+        refreshTasksModified = true;
+      }
+    }
+    if (refreshTasksModified) {
+      setState(() {});
+      _storage.saveRefreshTasks(_refreshTasks);
     }
 
     // 1. 일정 정각 도달 시 연결된 상황 체크리스트 자동 초기화
@@ -1516,6 +1533,8 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                           // 1: 할 일 탭
                           TodoScreen(
                             todos: _todos,
+                            refreshTasks: _refreshTasks,
+                            dailyResetTime: _dailyResetTime,
                             showTips: _showTips,
                             onSyncGoogleTasks: () => _syncGoogleTasks(silent: false),
                             onTodosChanged: (updated) {
@@ -1525,6 +1544,12 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                               if (_isGoogleTasksSynced) {
                                 _scheduleTasksAutoSync();
                               }
+                            },
+                            onRefreshTasksChanged: (updated) {
+                              setState(
+                                () => _refreshTasks = List.from(updated),
+                              );
+                              _storage.saveRefreshTasks(_refreshTasks);
                             },
                           ),
                           // 2: 상황·체크리스트 탭

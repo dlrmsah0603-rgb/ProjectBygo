@@ -1,26 +1,37 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../models/refresh_task_model.dart';
 import '../models/todo_model.dart';
 import '../services/google_sync_service.dart';
 import '../theme/app_theme.dart';
 import 'settings_screen.dart';
 
+enum _TodoTabMode { todos, refresh }
+
+enum _RefreshSortOrder { newest, shortestFirst, longestFirst }
+
 class TodoScreen extends StatefulWidget {
   final List<TodoItem> todos;
+  final List<RefreshTask> refreshTasks;
+  final String dailyResetTime;
   final bool showTips;
   final bool? isGoogleTasksSynced;
   final bool isSyncingTasks;
   final VoidCallback? onSyncGoogleTasks;
   final ValueChanged<List<TodoItem>> onTodosChanged;
+  final ValueChanged<List<RefreshTask>>? onRefreshTasksChanged;
 
   const TodoScreen({
     super.key,
     required this.todos,
+    this.refreshTasks = const [],
+    this.dailyResetTime = '00:00',
     this.showTips = true,
     this.isGoogleTasksSynced,
     this.isSyncingTasks = false,
     this.onSyncGoogleTasks,
     required this.onTodosChanged,
+    this.onRefreshTasksChanged,
   });
 
   @override
@@ -41,14 +52,37 @@ class _TodoScreenState extends State<TodoScreen>
     '일',
   ];
 
+  static const List<int> _durationPresets = [5, 10, 15, 30];
+  static const List<String> _refreshTagPresets = [
+    '몸 움직이기',
+    '정리',
+    '환기',
+    '휴식',
+    '가벼운 학습',
+  ];
+
+  _TodoTabMode _activeMode = _TodoTabMode.todos;
+  _RefreshSortOrder _refreshSortOrder = _RefreshSortOrder.newest;
   bool _isOngoingExpanded = true;
   bool _isCompletedExpanded = false;
+  bool _isRefreshOngoingExpanded = true;
+  bool _isRefreshCompletedExpanded = false;
   bool _localSyncing = false;
+  late List<RefreshTask> _refreshTasks;
 
   @override
   void initState() {
     super.initState();
+    _refreshTasks = List<RefreshTask>.from(widget.refreshTasks);
     SettingsScreen.ensureSyncPrefsLoaded();
+  }
+
+  @override
+  void didUpdateWidget(covariant TodoScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.refreshTasks, oldWidget.refreshTasks)) {
+      _refreshTasks = List<RefreshTask>.from(widget.refreshTasks);
+    }
   }
 
   List<TodoItem> get _activeTodos =>
@@ -57,6 +91,11 @@ class _TodoScreenState extends State<TodoScreen>
   void _notifyParent() {
     setState(() {});
     widget.onTodosChanged(widget.todos);
+  }
+
+  void _notifyRefreshChanged() {
+    setState(() {});
+    widget.onRefreshTasksChanged?.call(List<RefreshTask>.from(_refreshTasks));
   }
 
   Future<void> _triggerTasksSync() async {
@@ -961,6 +1000,772 @@ class _TodoScreenState extends State<TodoScreen>
     return widgets;
   }
 
+  List<RefreshTask> _sortRefreshTasks(List<RefreshTask> list) {
+    final copy = List<RefreshTask>.from(list);
+    copy.sort((a, b) {
+      switch (_refreshSortOrder) {
+        case _RefreshSortOrder.newest:
+          return b.createdAt.compareTo(a.createdAt);
+        case _RefreshSortOrder.shortestFirst:
+          if (a.hasDuration != b.hasDuration) {
+            return a.hasDuration ? -1 : 1;
+          }
+          if (a.hasDuration && b.hasDuration) {
+            final cmp = a.durationMinutes!.compareTo(b.durationMinutes!);
+            if (cmp != 0) return cmp;
+          }
+          return b.createdAt.compareTo(a.createdAt);
+        case _RefreshSortOrder.longestFirst:
+          if (a.hasDuration != b.hasDuration) {
+            return a.hasDuration ? -1 : 1;
+          }
+          if (a.hasDuration && b.hasDuration) {
+            final cmp = b.durationMinutes!.compareTo(a.durationMinutes!);
+            if (cmp != 0) return cmp;
+          }
+          return b.createdAt.compareTo(a.createdAt);
+      }
+    });
+    return copy;
+  }
+
+  void _deleteRefreshTask(RefreshTask task) {
+    final snapshot = _refreshTasks
+        .map((t) => t.copyWith(lastEditedTime: t.lastEditedTime))
+        .toList();
+
+    HapticFeedback.mediumImpact();
+    _refreshTasks.removeWhere((t) => t.id == task.id);
+    _notifyRefreshChanged();
+
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text("'${task.title}' 리프레시 태스크가 삭제되었습니다."),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: '실행 취소',
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            _refreshTasks
+              ..clear()
+              ..addAll(snapshot);
+            _notifyRefreshChanged();
+          },
+        ),
+      ),
+    );
+  }
+
+  void _showRefreshTaskDialog({RefreshTask? existing}) {
+    HapticFeedback.selectionClick();
+    final titleController =
+        TextEditingController(text: existing?.title ?? '');
+    final existingDuration = existing?.durationMinutes;
+    bool isCustomDuration = existingDuration != null &&
+        !_durationPresets.contains(existingDuration);
+    int? selectedDuration = isCustomDuration ? null : existingDuration;
+    final customDurationController = TextEditingController(
+      text: isCustomDuration ? '$existingDuration' : '',
+    );
+    final tagController = TextEditingController(text: existing?.tag ?? '');
+    final memoController = TextEditingController(text: existing?.memo ?? '');
+    RefreshRepeatType repeatType =
+        existing?.repeatType ?? RefreshRepeatType.none;
+    final intervalController = TextEditingController(
+      text: (existing?.repeatInterval ?? 1).toString(),
+    );
+
+    String? titleError;
+    String? durationError;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final scheme = Theme.of(ctx).colorScheme;
+            return AlertDialog(
+              title: Text(existing == null ? '리프레시 태스크 추가' : '리프레시 태스크 수정'),
+              content: SizedBox(
+                width: 420,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: titleController,
+                        decoration: InputDecoration(
+                          labelText: '제목 *',
+                          hintText: '예: 창문 열고 5분 스트레칭',
+                          border: const OutlineInputBorder(),
+                          errorText: titleError,
+                        ),
+                        onChanged: (_) {
+                          if (titleError != null) {
+                            setDialogState(() => titleError = null);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        '소요 시간',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('미지정'),
+                            selected:
+                                !isCustomDuration && selectedDuration == null,
+                            onSelected: (_) => setDialogState(() {
+                              isCustomDuration = false;
+                              selectedDuration = null;
+                              durationError = null;
+                            }),
+                          ),
+                          ..._durationPresets.map((mins) {
+                            return ChoiceChip(
+                              label: Text('$mins분'),
+                              selected: !isCustomDuration &&
+                                  selectedDuration == mins,
+                              onSelected: (_) => setDialogState(() {
+                                isCustomDuration = false;
+                                selectedDuration = mins;
+                                durationError = null;
+                              }),
+                            );
+                          }),
+                          ChoiceChip(
+                            label: const Text('직접 입력'),
+                            selected: isCustomDuration,
+                            onSelected: (_) => setDialogState(() {
+                              isCustomDuration = true;
+                              selectedDuration = null;
+                              durationError = null;
+                            }),
+                          ),
+                        ],
+                      ),
+                      if (isCustomDuration) ...[
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: customDurationController,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: InputDecoration(
+                            labelText: '소요 시간 (분)',
+                            hintText: '예: 20',
+                            suffixText: '분',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            errorText: durationError,
+                          ),
+                          onChanged: (_) {
+                            if (durationError != null) {
+                              setDialogState(() => durationError = null);
+                            }
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      const Text(
+                        '카테고리 / 분위기 태그',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _refreshTagPresets.map((preset) {
+                          final selected = tagController.text.trim() == preset;
+                          return ChoiceChip(
+                            label: Text('#$preset'),
+                            selected: selected,
+                            onSelected: (_) => setDialogState(() {
+                              tagController.text = selected ? '' : preset;
+                            }),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: tagController,
+                        decoration: const InputDecoration(
+                          labelText: '태그 직접 입력 (선택)',
+                          hintText: '예: 산책, 물 마시기',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (_) => setDialogState(() {}),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: memoController,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText: '메모 / 설명 (선택)',
+                          hintText: '부담 없이 떠올릴 수 있는 짧은 힌트',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        '반복',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: RefreshRepeatType.values.map((type) {
+                          return ChoiceChip(
+                            label: Text(type.unitLabel),
+                            selected: repeatType == type,
+                            onSelected: (_) => setDialogState(() {
+                              repeatType = type;
+                            }),
+                          );
+                        }).toList(),
+                      ),
+                      if (repeatType != RefreshRepeatType.none) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 84,
+                              child: TextField(
+                                controller: intervalController,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                  labelText: '간격',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              repeatType.unitLabel,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('취소'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    final title = titleController.text.trim();
+                    if (title.isEmpty) {
+                      setDialogState(
+                        () => titleError = '제목을 입력해 주세요.',
+                      );
+                      return;
+                    }
+
+                    int? resolvedDuration = selectedDuration;
+                    if (isCustomDuration) {
+                      final parsed =
+                          int.tryParse(customDurationController.text.trim());
+                      if (parsed == null || parsed <= 0) {
+                        setDialogState(
+                          () => durationError = '1분 이상의 숫자를 입력해 주세요.',
+                        );
+                        return;
+                      }
+                      resolvedDuration = parsed;
+                    }
+
+                    final rawInterval =
+                        int.tryParse(intervalController.text.trim()) ?? 1;
+                    final interval = rawInterval < 1 ? 1 : rawInterval;
+                    final tag = tagController.text.trim();
+                    final memo = memoController.text.trim();
+                    final now = DateTime.now();
+
+                    if (existing == null) {
+                      _refreshTasks.add(
+                        RefreshTask(
+                          id: 'refresh_${now.microsecondsSinceEpoch}',
+                          title: title,
+                          durationMinutes: resolvedDuration,
+                          memo: memo.isEmpty ? null : memo,
+                          tag: tag.isEmpty ? null : tag,
+                          repeatType: repeatType,
+                          repeatInterval: interval,
+                          createdAt: now,
+                          lastEditedTime: now,
+                        ),
+                      );
+                    } else {
+                      existing.title = title;
+                      existing.durationMinutes = resolvedDuration;
+                      existing.memo = memo.isEmpty ? null : memo;
+                      existing.tag = tag.isEmpty ? null : tag;
+                      existing.repeatType = repeatType;
+                      existing.repeatInterval = interval;
+                      if (existing.isCompleted) {
+                        if (existing.isRepeating) {
+                          final baseDate = RefreshTask.logicalDayFor(
+                            existing.completedAt ?? now,
+                            dailyResetTime: widget.dailyResetTime,
+                          );
+                          existing.anchorDay =
+                              existing.repeatType == RefreshRepeatType.monthly
+                                  ? (existing.anchorDay ?? baseDate.day)
+                                  : null;
+                          existing.nextActivationDate =
+                              existing.calculateNextCycleDate(baseDate);
+                        } else {
+                          existing.anchorDay = null;
+                          existing.nextActivationDate = null;
+                        }
+                      } else if (existing.repeatType !=
+                          RefreshRepeatType.monthly) {
+                        existing.anchorDay = null;
+                      }
+                      existing.markUpdated();
+                    }
+
+                    _notifyRefreshChanged();
+                    Navigator.pop(ctx);
+                  },
+                  child: const Text('저장'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildRefreshTaskCard(RefreshTask task) {
+    final scheme = Theme.of(context).colorScheme;
+    final palette = context.bygoPalette;
+    final hasMeta = task.hasDuration ||
+        task.tag != null ||
+        task.isRepeating ||
+        (task.isCompleted &&
+            task.isRepeating &&
+            task.nextActivationDate != null);
+
+    return Dismissible(
+      key: ValueKey('refresh_${task.id}'),
+      direction: DismissDirection.horizontal,
+      background: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: Colors.redAccent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Icon(Icons.delete_outline, color: Colors.white),
+      ),
+      secondaryBackground: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerRight,
+        decoration: BoxDecoration(
+          color: Colors.redAccent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Icon(Icons.delete_outline, color: Colors.white),
+      ),
+      onDismissed: (_) => _deleteRefreshTask(task),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: ListTile(
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              leading: Checkbox(
+                shape: const CircleBorder(),
+                value: task.isCompleted,
+                activeColor: palette.inkPrimary,
+                checkColor: palette.canvas,
+                side: BorderSide(color: palette.inkMuted, width: 1.6),
+                onChanged: (val) {
+                  HapticFeedback.lightImpact();
+                  task.toggleCompleted(
+                    val ?? false,
+                    DateTime.now(),
+                    dailyResetTime: widget.dailyResetTime,
+                  );
+                  _notifyRefreshChanged();
+                },
+              ),
+              title: Text(
+                task.title,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight:
+                      task.isCompleted ? FontWeight.w400 : FontWeight.w600,
+                  decoration:
+                      task.isCompleted ? TextDecoration.lineThrough : null,
+                  color:
+                      task.isCompleted ? palette.inkMuted : palette.inkPrimary,
+                ),
+              ),
+              subtitle: (task.memo != null || hasMeta)
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (task.memo != null)
+                            Padding(
+                              padding: EdgeInsets.only(bottom: hasMeta ? 6 : 0),
+                              child: Text(
+                                task.memo!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: task.isCompleted
+                                      ? palette.inkMuted
+                                      : palette.inkSecondary,
+                                ),
+                              ),
+                            ),
+                          if (hasMeta)
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (task.hasDuration &&
+                                    task.durationLabel != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.todoBg,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.timer_outlined,
+                                          size: 11.5,
+                                          color: palette.todoAccent,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          task.durationLabel!,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: palette.todoAccent,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (task.tag != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.subtleSurface,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      '#${task.tag}',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: palette.inkSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                if (task.isRepeating)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: scheme.primary
+                                          .withValues(alpha: 0.10),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.repeat,
+                                          size: 11,
+                                          color: scheme.primary,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          task.repeatSummaryText,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.primary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (task.isCompleted &&
+                                    task.isRepeating &&
+                                    task.nextActivationDate != null)
+                                  Text(
+                                    '${task.nextActivationDate!.month}/${task.nextActivationDate!.day} 복귀 예정',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: palette.inkMuted,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    )
+                  : null,
+              trailing: IconButton(
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 18,
+                  color: palette.inkMuted,
+                ),
+                onPressed: () => _showRefreshTaskDialog(existing: task),
+              ),
+              onTap: () => _showRefreshTaskDialog(existing: task),
+            ),
+          ),
+          Divider(
+            height: 1,
+            indent: 20,
+            endIndent: 20,
+            color: palette.subtleHairline,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRefreshBody(
+    BuildContext context,
+    BygoPalette palette,
+    ColorScheme scheme,
+  ) {
+    final ongoingTasks = _sortRefreshTasks(
+      _refreshTasks.where((t) => !t.isCompleted).toList(),
+    );
+    final completedTasks = _sortRefreshTasks(
+      _refreshTasks.where((t) => t.isCompleted).toList(),
+    );
+
+    return ListView(
+      padding: const EdgeInsets.only(top: 8, bottom: 88),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Text(
+                  '정렬',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.inkMuted,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('최신순'),
+                  selected: _refreshSortOrder == _RefreshSortOrder.newest,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    setState(
+                      () => _refreshSortOrder = _RefreshSortOrder.newest,
+                    );
+                  },
+                ),
+                const SizedBox(width: 6),
+                ChoiceChip(
+                  label: const Text('짧은 순'),
+                  selected:
+                      _refreshSortOrder == _RefreshSortOrder.shortestFirst,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    setState(
+                      () => _refreshSortOrder = _RefreshSortOrder.shortestFirst,
+                    );
+                  },
+                ),
+                const SizedBox(width: 6),
+                ChoiceChip(
+                  label: const Text('긴 순'),
+                  selected: _refreshSortOrder == _RefreshSortOrder.longestFirst,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    setState(
+                      () => _refreshSortOrder = _RefreshSortOrder.longestFirst,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 16, 4),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(
+                () => _isRefreshOngoingExpanded = !_isRefreshOngoingExpanded,
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Text(
+                    '진행 중 (${ongoingTasks.length})',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: palette.inkPrimary,
+                    ),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    _isRefreshOngoingExpanded
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    color: palette.inkMuted,
+                    size: 20,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_isRefreshOngoingExpanded)
+          if (ongoingTasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 24),
+              child: Center(
+                child: Text(
+                  '등록된 리프레시 태스크가 없습니다.\n우측 하단 + 버튼으로 가볍게 추가해 보세요.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: palette.inkMuted,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+            )
+          else
+            ...ongoingTasks.map(_buildRefreshTaskCard),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: Divider(height: 1, color: palette.hairline),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(
+                () => _isRefreshCompletedExpanded =
+                    !_isRefreshCompletedExpanded,
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Text(
+                    '완료됨 (${completedTasks.length})',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: palette.inkPrimary,
+                    ),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    _isRefreshCompletedExpanded
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    color: palette.inkMuted,
+                    size: 20,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_isRefreshCompletedExpanded)
+          if (completedTasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: Text(
+                  '완료된 리프레시 태스크가 없습니다.',
+                  style: TextStyle(color: palette.inkMuted),
+                ),
+              ),
+            )
+          else
+            ...completedTasks.map(_buildRefreshTaskCard),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -971,6 +1776,7 @@ class _TodoScreenState extends State<TodoScreen>
         _activeTodos.where((t) => !t.isCompleted).toList();
     final completedTodos =
         _activeTodos.where((t) => t.isCompleted).toList();
+    final isRefreshMode = _activeMode == _TodoTabMode.refresh;
 
     return ValueListenableBuilder<bool>(
       valueListenable: SettingsScreen.googleTasksSyncNotifier,
@@ -982,10 +1788,37 @@ class _TodoScreenState extends State<TodoScreen>
         return Scaffold(
           body: Column(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<_TodoTabMode>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment<_TodoTabMode>(
+                        value: _TodoTabMode.todos,
+                        label: Text('할 일'),
+                      ),
+                      ButtonSegment<_TodoTabMode>(
+                        value: _TodoTabMode.refresh,
+                        label: Text('리프레시'),
+                      ),
+                    ],
+                    selected: {_activeMode},
+                    onSelectionChanged: (selection) {
+                      if (selection.isEmpty) return;
+                      final nextMode = selection.first;
+                      if (nextMode == _activeMode) return;
+                      HapticFeedback.selectionClick();
+                      setState(() => _activeMode = nextMode);
+                    },
+                  ),
+                ),
+              ),
               if (widget.showTips)
                 Container(
                   width: double.infinity,
-                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
@@ -995,14 +1828,18 @@ class _TodoScreenState extends State<TodoScreen>
                   child: Row(
                     children: [
                       Icon(
-                        Icons.swipe_outlined,
+                        isRefreshMode
+                            ? Icons.spa_outlined
+                            : Icons.swipe_outlined,
                         size: 15,
                         color: palette.inkMuted,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '팁: 할 일을 좌우로 밀면 삭제되며, 반복 할 일은 완료 후 다음 주기 하루 시작 시간에 자동으로 진행 중으로 복귀합니다.',
+                          isRefreshMode
+                              ? '팁: 쉬는 시간이나 집중이 떨어질 때 가볍게 해낼 수 있는 일을 모아 두고, 좌우로 밀어 삭제할 수 있습니다.'
+                              : '팁: 할 일을 좌우로 밀면 삭제되며, 반복 할 일은 완료 후 다음 주기 하루 시작 시간에 자동으로 진행 중으로 복귀합니다.',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: palette.inkSecondary,
@@ -1013,21 +1850,111 @@ class _TodoScreenState extends State<TodoScreen>
                   ),
                 ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.only(top: 6, bottom: 88),
-                  children: [
-                    // --- [진행 중] 섹션 헤더 ---
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 16, 4),
-                      child: Row(
+                child: isRefreshMode
+                    ? _buildRefreshBody(context, palette, scheme)
+                    : ListView(
+                        padding: const EdgeInsets.only(top: 6, bottom: 88),
                         children: [
-                          Expanded(
+                          // --- [진행 중] 섹션 헤더 ---
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 10, 16, 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _isOngoingExpanded =
+                                          !_isOngoingExpanded);
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 6,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Text(
+                                            '진행 중 (${ongoingTodos.length})',
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                              color: palette.inkPrimary,
+                                            ),
+                                          ),
+                                          const Spacer(),
+                                          Icon(
+                                            _isOngoingExpanded
+                                                ? Icons.keyboard_arrow_up
+                                                : Icons.keyboard_arrow_down,
+                                            color: palette.inkMuted,
+                                            size: 20,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (showSyncButton) ...[
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    tooltip: 'Google 태스크 동기화',
+                                    onPressed:
+                                        isSyncing ? null : _triggerTasksSync,
+                                    icon: isSyncing
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : Icon(
+                                            Icons.sync,
+                                            color: scheme.primary,
+                                            size: 20,
+                                          ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+
+                          if (_isOngoingExpanded)
+                            if (ongoingTodos.isEmpty)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 28),
+                                child: Center(
+                                  child: Text(
+                                    '진행 중인 할 일이 없습니다.',
+                                    style: TextStyle(color: palette.inkMuted),
+                                  ),
+                                ),
+                              )
+                            else
+                              ..._buildDateGroupedItems(ongoingTodos, now),
+
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 12,
+                            ),
+                            child: Divider(height: 1, color: palette.hairline),
+                          ),
+
+                          // --- [완료됨] 섹션 헤더 ---
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 4,
+                            ),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(8),
                               onTap: () {
                                 HapticFeedback.selectionClick();
-                                setState(() =>
-                                    _isOngoingExpanded = !_isOngoingExpanded);
+                                setState(() => _isCompletedExpanded =
+                                    !_isCompletedExpanded);
                               },
                               child: Padding(
                                 padding:
@@ -1035,7 +1962,7 @@ class _TodoScreenState extends State<TodoScreen>
                                 child: Row(
                                   children: [
                                     Text(
-                                      '진행 중 (${ongoingTodos.length})',
+                                      '완료됨 (${completedTodos.length})',
                                       style: TextStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
@@ -1044,7 +1971,7 @@ class _TodoScreenState extends State<TodoScreen>
                                     ),
                                     const Spacer(),
                                     Icon(
-                                      _isOngoingExpanded
+                                      _isCompletedExpanded
                                           ? Icons.keyboard_arrow_up
                                           : Icons.keyboard_arrow_down,
                                       color: palette.inkMuted,
@@ -1055,111 +1982,30 @@ class _TodoScreenState extends State<TodoScreen>
                               ),
                             ),
                           ),
-                          if (showSyncButton) ...[
-                            const SizedBox(width: 4),
-                            IconButton(
-                              tooltip: 'Google 태스크 동기화',
-                              onPressed: isSyncing ? null : _triggerTasksSync,
-                              icon: isSyncing
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2),
-                                    )
-                                  : Icon(
-                                      Icons.sync,
-                                      color: scheme.primary,
-                                      size: 20,
-                                    ),
-                            ),
-                          ],
+                          if (_isCompletedExpanded)
+                            if (completedTodos.isEmpty)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 16),
+                                child: Center(
+                                  child: Text(
+                                    '완료된 할 일이 없습니다.',
+                                    style: TextStyle(color: palette.inkMuted),
+                                  ),
+                                ),
+                              )
+                            else
+                              ..._buildDateGroupedItems(completedTodos, now),
                         ],
                       ),
-                    ),
-
-                    if (_isOngoingExpanded)
-                      if (ongoingTodos.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 28),
-                          child: Center(
-                            child: Text(
-                              '진행 중인 할 일이 없습니다.',
-                              style: TextStyle(color: palette.inkMuted),
-                            ),
-                          ),
-                        )
-                      else
-                        ..._buildDateGroupedItems(ongoingTodos, now),
-
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 12,
-                      ),
-                      child: Divider(height: 1, color: palette.hairline),
-                    ),
-
-                    // --- [완료됨] 섹션 헤더 ---
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 4,
-                      ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() =>
-                              _isCompletedExpanded = !_isCompletedExpanded);
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Row(
-                            children: [
-                              Text(
-                                '완료됨 (${completedTodos.length})',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: palette.inkPrimary,
-                                ),
-                              ),
-                              const Spacer(),
-                              Icon(
-                                _isCompletedExpanded
-                                    ? Icons.keyboard_arrow_up
-                                    : Icons.keyboard_arrow_down,
-                                color: palette.inkMuted,
-                                size: 20,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_isCompletedExpanded)
-                      if (completedTodos.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Center(
-                            child: Text(
-                              '완료된 할 일이 없습니다.',
-                              style: TextStyle(color: palette.inkMuted),
-                            ),
-                          ),
-                        )
-                      else
-                        ..._buildDateGroupedItems(completedTodos, now),
-                  ],
-                ),
               ),
             ],
           ),
           floatingActionButton: FloatingActionButton(
-            tooltip: '할 일 추가',
+            tooltip: isRefreshMode ? '리프레시 태스크 추가' : '할 일 추가',
             shape: const CircleBorder(),
-            onPressed: () => _showTodoDialog(),
+            onPressed: () =>
+                isRefreshMode ? _showRefreshTaskDialog() : _showTodoDialog(),
             child: const Icon(Icons.add, size: 26),
           ),
         );
