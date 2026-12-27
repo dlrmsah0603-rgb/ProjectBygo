@@ -26,6 +26,8 @@
 - [ ] **AI 관련 기능 추가 (Gemini Flash API 연동)**
   - 자연어 일정 등록 및 맞춤 소지품 추천 체크리스트 자동 생성 (추후 Workspace 데이터 접근 시 MCP 연동 검토)
 - [ ] **다국어(i18n / l10n) 지원 검토**
+- [ ] **기기 화면 모드(라이트/다크) 연동 앱 아이콘 지원**
+  - iOS 18+ `AppIcon.appiconset` `dark`/`tinted` 변형 추가 및 Android `<monochrome>` 테마 아이콘 레이어 추가 검토 *(Android `activity-alias` 동적 전환은 앱 강제 종료·런처 캐시 부작용 고려)*
 
 ---
 
