@@ -68,6 +68,13 @@ class _BygoSplashScreenState extends State<BygoSplashScreen>
                     width: 108,
                     height: 108,
                     fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) {
+                      return const Icon(
+                        Icons.check_circle_outline,
+                        size: 72,
+                        color: BygoSplashScreen.accentColor,
+                      );
+                    },
                   ),
                   const SizedBox(height: 18),
                   const Text(

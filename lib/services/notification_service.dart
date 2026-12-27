@@ -9,10 +9,41 @@ import 'package:timezone/timezone.dart' as tz;
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../models/todo_model.dart';
+import 'app_diagnostic_logger.dart';
 
 class NotificationService {
-  NotificationService._();
+  NotificationService._()
+      : _platformTimeout = defaultPlatformTimeout,
+        _initializeTimeZonesOverride = null,
+        _localTimezoneGetter = null,
+        _initializePluginOverride = null,
+        _createChannelOverride = null,
+        _prefsProviderOverride = null,
+        _requestPermissionsOverride = null,
+        _pendingNotificationsOverride = null,
+        _cancelNotificationOverride = null,
+        _cancelAllOverride = null,
+        _zonedScheduleOverride = null;
+
+  @visibleForTesting
+  NotificationService.forTesting({
+    this._platformTimeout = defaultPlatformTimeout,
+    this._initializeTimeZonesOverride,
+    this._localTimezoneGetter,
+    this._initializePluginOverride,
+    this._createChannelOverride,
+    this._prefsProviderOverride,
+    this._requestPermissionsOverride,
+    this._pendingNotificationsOverride,
+    this._cancelNotificationOverride,
+    this._cancelAllOverride,
+    this._zonedScheduleOverride,
+  });
+
   static final NotificationService instance = NotificationService._();
+
+  static const Duration defaultPlatformTimeout = Duration(seconds: 3);
+  static bool _tzDatabaseInitialized = false;
 
   static const String channelId = 'bygo_alerts_channel';
   static const String channelName = '일정 및 할 일 알림';
@@ -21,30 +52,99 @@ class NotificationService {
   static const String prefKeyScheduleNotifs = 'pref_schedule_notifications_enabled';
   static const String prefKeyTodoNotifs = 'pref_todo_notifications_enabled';
 
+  final Duration _platformTimeout;
+  final void Function()? _initializeTimeZonesOverride;
+  final Future<String> Function()? _localTimezoneGetter;
+  final Future<bool?> Function(
+    InitializationSettings settings,
+    DidReceiveNotificationResponseCallback onResponse,
+  )? _initializePluginOverride;
+  final Future<void> Function()? _createChannelOverride;
+  final Future<SharedPreferences> Function()? _prefsProviderOverride;
+  final Future<bool> Function()? _requestPermissionsOverride;
+  final Future<List<PendingNotificationRequest>> Function()?
+      _pendingNotificationsOverride;
+  final Future<void> Function(int id)? _cancelNotificationOverride;
+  final Future<void> Function()? _cancelAllOverride;
+  final Future<void> Function({
+    required int id,
+    required String? title,
+    required String? body,
+    required tz.TZDateTime scheduledDate,
+    required NotificationDetails details,
+    required String payload,
+  })? _zonedScheduleOverride;
+
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
 
   final ValueNotifier<String?> onNotificationPayload = ValueNotifier<String?>(null);
 
   bool _isInitialized = false;
+  Future<bool>? _initFuture;
   bool _scheduleNotificationsEnabled = true;
   bool _todoNotificationsEnabled = true;
 
+  bool get isInitialized => _isInitialized;
   bool get scheduleNotificationsEnabled => _scheduleNotificationsEnabled;
   bool get todoNotificationsEnabled => _todoNotificationsEnabled;
 
-  Future<void> init() async {
-    if (_isInitialized) return;
+  Future<bool> init() {
+    if (_isInitialized) return Future<bool>.value(true);
+    final inFlight = _initFuture;
+    if (inFlight != null) return inFlight;
 
-    // Timezone 초기화
-    tz.initializeTimeZones();
+    final future = _performInit();
+    _initFuture = future;
+    future.then((ok) {
+      if (!ok && identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    }).catchError((_) {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<bool> _performInit() async {
+    // 1. Timezone 초기화 (실패/타임아웃 시 Asia/Seoul → UTC 폴백)
     try {
-      final String timeZoneName = await FlutterTimezone.getLocalTimezone();
-      tz.setLocalLocation(tz.getLocation(timeZoneName));
-    } catch (e) {
-      debugPrint('[NotificationService] Local timezone error: $e');
+      if (_initializeTimeZonesOverride != null) {
+        _initializeTimeZonesOverride();
+      } else if (!_tzDatabaseInitialized) {
+        tz.initializeTimeZones();
+        _tzDatabaseInitialized = true;
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.tzInit',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] Timezone DB init error: $e');
     }
 
+    try {
+      final getter = _localTimezoneGetter ?? FlutterTimezone.getLocalTimezone;
+      final String timeZoneName = await getter().timeout(_platformTimeout);
+      tz.setLocalLocation(tz.getLocation(timeZoneName));
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.localTimezone',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] Local timezone error: $e');
+      try {
+        tz.setLocalLocation(tz.getLocation('Asia/Seoul'));
+      } catch (_) {
+        // 기본 UTC 위치 유지
+      }
+    }
+
+    // 2. 로컬 알림 플러그인 초기화
     const AndroidInitializationSettings androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
 
@@ -60,77 +160,179 @@ class NotificationService {
       iOS: iosSettings,
     );
 
-    await _localNotifications.initialize(
-      initSettings,
-      onDidReceiveNotificationResponse: (NotificationResponse response) {
-        if (response.payload != null && response.payload!.isNotEmpty) {
-          onNotificationPayload.value = response.payload;
-        }
-      },
-    );
-
-    // Android 알림 채널 등록 (Heads-up 상단 팝업 지원)
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    if (androidPlugin != null) {
-      await androidPlugin.createNotificationChannel(
-        const AndroidNotificationChannel(
-          channelId,
-          channelName,
-          description: channelDescription,
-          importance: Importance.max,
-          playSound: true,
-          enableVibration: true,
-        ),
-      );
+    void onResponse(NotificationResponse response) {
+      if (response.payload != null && response.payload!.isNotEmpty) {
+        onNotificationPayload.value = response.payload;
+      }
     }
 
-    // 알림 활성화 설정 로드
-    final prefs = await SharedPreferences.getInstance();
-    _scheduleNotificationsEnabled = prefs.getBool(prefKeyScheduleNotifs) ?? true;
-    _todoNotificationsEnabled = prefs.getBool(prefKeyTodoNotifs) ?? true;
+    try {
+      final bool? initialized = _initializePluginOverride != null
+          ? await _initializePluginOverride(initSettings, onResponse)
+              .timeout(_platformTimeout)
+          : await _localNotifications
+              .initialize(
+                initSettings,
+                onDidReceiveNotificationResponse: onResponse,
+              )
+              .timeout(_platformTimeout);
+      if (initialized == false) {
+        AppDiagnosticLogger.instance.record(
+          'NotificationService.initialize',
+          StateError('Notification plugin initialize returned false'),
+        );
+        return false;
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.initialize',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] initialize error: $e');
+      return false;
+    }
+
+    // 3. Android 알림 채널 등록 (실패해도 초기화 계속 진행)
+    try {
+      if (_createChannelOverride != null) {
+        await _createChannelOverride().timeout(_platformTimeout);
+      } else {
+        final androidPlugin = _localNotifications
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        if (androidPlugin != null) {
+          await androidPlugin
+              .createNotificationChannel(
+                const AndroidNotificationChannel(
+                  channelId,
+                  channelName,
+                  description: channelDescription,
+                  importance: Importance.max,
+                  playSound: true,
+                  enableVibration: true,
+                ),
+              )
+              .timeout(_platformTimeout);
+        }
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.createChannel',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] createNotificationChannel error: $e');
+    }
+
+    // 4. 알림 활성화 설정 로드 (실패 시 기본값 true 유지)
+    try {
+      final prefsProvider =
+          _prefsProviderOverride ?? SharedPreferences.getInstance;
+      final prefs = await prefsProvider().timeout(_platformTimeout);
+      _scheduleNotificationsEnabled =
+          prefs.getBool(prefKeyScheduleNotifs) ?? true;
+      _todoNotificationsEnabled = prefs.getBool(prefKeyTodoNotifs) ?? true;
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.loadPrefs',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] loadPrefs error: $e');
+    }
 
     _isInitialized = true;
+    return true;
   }
 
   /// 최초 실행 시 시스템 권한 요청
   Future<bool> requestPermissions() async {
-    bool granted = true;
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    if (androidPlugin != null) {
-      final notifGranted =
-          await androidPlugin.requestNotificationsPermission() ?? false;
-      await androidPlugin.requestExactAlarmsPermission();
-      granted = notifGranted;
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return false;
     }
 
-    final iosPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
-    if (iosPlugin != null) {
-      final iosGranted = await iosPlugin.requestPermissions(
-            alert: true,
-            badge: true,
-            sound: true,
-          ) ??
-          false;
-      granted = iosGranted;
+    try {
+      if (_requestPermissionsOverride != null) {
+        return await _requestPermissionsOverride().timeout(_platformTimeout);
+      }
+
+      bool granted = true;
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin != null) {
+        final notifGranted =
+            await androidPlugin.requestNotificationsPermission() ?? false;
+        await androidPlugin.requestExactAlarmsPermission();
+        granted = notifGranted;
+      }
+
+      final iosPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin>();
+      if (iosPlugin != null) {
+        final iosGranted = await iosPlugin.requestPermissions(
+              alert: true,
+              badge: true,
+              sound: true,
+            ) ??
+            false;
+        granted = iosGranted;
+      }
+      return granted;
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.requestPermissions',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] requestPermissions error: $e');
+      return false;
     }
-    return granted;
   }
 
-  Future<void> setScheduleNotificationsEnabled(bool enabled, List<Schedule> schedules,
-      {Map<String, Situation>? situations}) async {
+  Future<void> setScheduleNotificationsEnabled(
+    bool enabled,
+    List<Schedule> schedules, {
+    Map<String, Situation>? situations,
+  }) async {
     _scheduleNotificationsEnabled = enabled;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(prefKeyScheduleNotifs, enabled);
+    try {
+      final prefsProvider =
+          _prefsProviderOverride ?? SharedPreferences.getInstance;
+      final prefs = await prefsProvider().timeout(_platformTimeout);
+      await prefs.setBool(prefKeyScheduleNotifs, enabled);
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.setScheduleEnabled',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] setScheduleNotificationsEnabled error: $e');
+    }
     await syncScheduleNotifications(schedules, situations: situations);
   }
 
-  Future<void> setTodoNotificationsEnabled(bool enabled, List<TodoItem> todos) async {
+  Future<void> setTodoNotificationsEnabled(
+    bool enabled,
+    List<TodoItem> todos,
+  ) async {
     _todoNotificationsEnabled = enabled;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(prefKeyTodoNotifs, enabled);
+    try {
+      final prefsProvider =
+          _prefsProviderOverride ?? SharedPreferences.getInstance;
+      final prefs = await prefsProvider().timeout(_platformTimeout);
+      await prefs.setBool(prefKeyTodoNotifs, enabled);
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.setTodoEnabled',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] setTodoNotificationsEnabled error: $e');
+    }
     await syncTodoNotifications(todos);
   }
 
@@ -156,6 +358,66 @@ class NotificationService {
         presentSound: true,
       ),
     );
+  }
+
+  Future<List<PendingNotificationRequest>> _getPendingNotifications() {
+    if (_pendingNotificationsOverride != null) {
+      return _pendingNotificationsOverride().timeout(_platformTimeout);
+    }
+    return _localNotifications
+        .pendingNotificationRequests()
+        .timeout(_platformTimeout);
+  }
+
+  Future<void> _cancelNotificationById(int id) async {
+    try {
+      if (_cancelNotificationOverride != null) {
+        await _cancelNotificationOverride(id).timeout(_platformTimeout);
+      } else {
+        await _localNotifications.cancel(id).timeout(_platformTimeout);
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.cancel',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] cancel error (id=$id): $e');
+    }
+  }
+
+  Future<void> _zonedSchedule({
+    required int id,
+    required String? title,
+    required String? body,
+    required tz.TZDateTime scheduledDate,
+    required NotificationDetails details,
+    required String payload,
+  }) async {
+    if (_zonedScheduleOverride != null) {
+      await _zonedScheduleOverride(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: scheduledDate,
+        details: details,
+        payload: payload,
+      ).timeout(_platformTimeout);
+      return;
+    }
+    await _localNotifications
+        .zonedSchedule(
+          id,
+          title,
+          body,
+          scheduledDate,
+          details,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: payload,
+        )
+        .timeout(_platformTimeout);
   }
 
   /// 일정의 알림 예약 대상 날짜 목록 계산 (순수 함수)
@@ -200,10 +462,33 @@ class NotificationService {
   }
 
   /// 단일 일정의 사전 준비시간 알림 예약 (단일 미래 일정 및 반복 일정 향후 14일)
-  Future<void> scheduleForSchedule(Schedule schedule,
-      {Situation? situation, DateTime? fromDate}) async {
-    // 이전 등록 알림 정리 (향후 30일 + 단일 일정 날짜 ID 취소)
-    await cancelForSchedule(schedule.id, specificDate: schedule.date);
+  Future<void> scheduleForSchedule(
+    Schedule schedule, {
+    Situation? situation,
+    DateTime? fromDate,
+  }) async {
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return;
+    }
+    await _scheduleForScheduleInternal(
+      schedule,
+      situation: situation,
+      fromDate: fromDate,
+      skipCancel: false,
+    );
+  }
+
+  Future<void> _scheduleForScheduleInternal(
+    Schedule schedule, {
+    Situation? situation,
+    DateTime? fromDate,
+    required bool skipCancel,
+  }) async {
+    // 이전 등록 알림 정리 (일괄 동기화에서는 pending 기반 취소로 대체)
+    if (!skipCancel) {
+      await cancelForSchedule(schedule.id, specificDate: schedule.date);
+    }
 
     if (!_scheduleNotificationsEnabled ||
         schedule.isDeleted ||
@@ -225,7 +510,9 @@ class NotificationService {
       if (prepDateTime == null || !prepDateTime.isAfter(now)) continue;
 
       final tzScheduled = tz.TZDateTime.from(prepDateTime, tz.local);
-      final notifId = _generateNotificationId('sc_${schedule.id}_${day.year}_${day.month}_${day.day}');
+      final notifId = _generateNotificationId(
+        'sc_${schedule.id}_${day.year}_${day.month}_${day.day}',
+      );
 
       String body = '일정 시간: ${schedule.time}';
       if (situation != null && situation.name.isNotEmpty) {
@@ -235,56 +522,112 @@ class NotificationService {
       final prepLabel = schedule.prepSummaryText ?? '준비시간';
 
       try {
-        await _localNotifications.zonedSchedule(
-          notifId,
-          '[$prepLabel] ${schedule.title}',
-          body,
-          tzScheduled,
-          _notificationDetails(subText: '일정 준비'),
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
+        await _zonedSchedule(
+          id: notifId,
+          title: '[$prepLabel] ${schedule.title}',
+          body: body,
+          scheduledDate: tzScheduled,
+          details: _notificationDetails(subText: '일정 준비'),
           payload: 'schedule:${schedule.id}',
         );
-      } catch (e) {
+      } catch (e, st) {
+        AppDiagnosticLogger.instance.record(
+          'NotificationService.zonedSchedule.schedule',
+          e,
+          stackTrace: st,
+        );
         debugPrint('[NotificationService] zonedSchedule error for schedule: $e');
       }
     }
   }
 
   /// 일정 알림 취소
-  Future<void> cancelForSchedule(String scheduleId, {DateTime? specificDate}) async {
+  Future<void> cancelForSchedule(
+    String scheduleId, {
+    DateTime? specificDate,
+  }) async {
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return;
+    }
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     // 앞뒤 30일 범위 ID 취소
     for (int i = -1; i <= 30; i++) {
       final day = today.add(Duration(days: i));
-      final notifId = _generateNotificationId('sc_${scheduleId}_${day.year}_${day.month}_${day.day}');
-      await _localNotifications.cancel(notifId);
+      final notifId = _generateNotificationId(
+        'sc_${scheduleId}_${day.year}_${day.month}_${day.day}',
+      );
+      await _cancelNotificationById(notifId);
     }
     if (specificDate != null) {
       final specificId = _generateNotificationId(
         'sc_${scheduleId}_${specificDate.year}_${specificDate.month}_${specificDate.day}',
       );
-      await _localNotifications.cancel(specificId);
+      await _cancelNotificationById(specificId);
     }
   }
 
-  /// 모든 일정 알림 일괄 동기화
-  Future<void> syncScheduleNotifications(List<Schedule> schedules,
-      {Map<String, Situation>? situations}) async {
+  /// 모든 일정 알림 일괄 동기화 (실제 pending 중인 schedule: 알림만 취소)
+  Future<void> syncScheduleNotifications(
+    List<Schedule> schedules, {
+    Map<String, Situation>? situations,
+  }) async {
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return;
+    }
+
+    try {
+      final pending = await _getPendingNotifications();
+      for (final req in pending) {
+        if (req.payload != null && req.payload!.startsWith('schedule:')) {
+          await _cancelNotificationById(req.id);
+        }
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.syncSchedulePending',
+        e,
+        stackTrace: st,
+      );
+      debugPrint(
+        '[NotificationService] pendingNotificationRequests error (schedule): $e',
+      );
+      return;
+    }
+
+    if (!_scheduleNotificationsEnabled) return;
+
     for (final schedule in schedules) {
       Situation? sit;
       if (schedule.situationName != null && situations != null) {
         sit = situations[schedule.situationName];
       }
-      await scheduleForSchedule(schedule, situation: sit);
+      await _scheduleForScheduleInternal(
+        schedule,
+        situation: sit,
+        skipCancel: true,
+      );
     }
   }
 
   /// 단일 투두의 알림 예약 (정시 알림 없이 '알림 시간' 시점에만 발송)
   Future<void> scheduleForTodo(TodoItem todo) async {
-    await cancelForTodo(todo.id);
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return;
+    }
+    await _scheduleForTodoInternal(todo, skipCancel: false);
+  }
+
+  Future<void> _scheduleForTodoInternal(
+    TodoItem todo, {
+    required bool skipCancel,
+  }) async {
+    if (!skipCancel) {
+      await cancelForTodo(todo.id);
+    }
 
     if (!_todoNotificationsEnabled ||
         todo.isDeleted ||
@@ -306,37 +649,86 @@ class NotificationService {
     final body = '마감 시간: ${todo.dueTime} ($reminderLabel)';
 
     try {
-      await _localNotifications.zonedSchedule(
-        notifId,
-        '[할 일 알림] ${todo.title}',
-        body,
-        tzScheduled,
-        _notificationDetails(subText: '할 일 마감 임박'),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
+      await _zonedSchedule(
+        id: notifId,
+        title: '[할 일 알림] ${todo.title}',
+        body: body,
+        scheduledDate: tzScheduled,
+        details: _notificationDetails(subText: '할 일 마감 임박'),
         payload: 'todo:${todo.id}',
       );
-    } catch (e) {
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.zonedSchedule.todo',
+        e,
+        stackTrace: st,
+      );
       debugPrint('[NotificationService] zonedSchedule error for todo: $e');
     }
   }
 
   /// 투두 알림 취소
   Future<void> cancelForTodo(String todoId) async {
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return;
+    }
     final notifId = _generateNotificationId('todo_$todoId');
-    await _localNotifications.cancel(notifId);
+    await _cancelNotificationById(notifId);
   }
 
-  /// 모든 투두 알림 일괄 동기화
+  /// 모든 투두 알림 일괄 동기화 (실제 pending 중인 todo: 알림만 취소)
   Future<void> syncTodoNotifications(List<TodoItem> todos) async {
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return;
+    }
+
+    try {
+      final pending = await _getPendingNotifications();
+      for (final req in pending) {
+        if (req.payload != null && req.payload!.startsWith('todo:')) {
+          await _cancelNotificationById(req.id);
+        }
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.syncTodoPending',
+        e,
+        stackTrace: st,
+      );
+      debugPrint(
+        '[NotificationService] pendingNotificationRequests error (todo): $e',
+      );
+      return;
+    }
+
+    if (!_todoNotificationsEnabled) return;
+
     for (final todo in todos) {
-      await scheduleForTodo(todo);
+      await _scheduleForTodoInternal(todo, skipCancel: true);
     }
   }
 
   /// 전체 알림 취소
   Future<void> cancelAll() async {
-    await _localNotifications.cancelAll();
+    if (!_isInitialized) {
+      final ready = await init();
+      if (!ready) return;
+    }
+    try {
+      if (_cancelAllOverride != null) {
+        await _cancelAllOverride().timeout(_platformTimeout);
+      } else {
+        await _localNotifications.cancelAll().timeout(_platformTimeout);
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'NotificationService.cancelAll',
+        e,
+        stackTrace: st,
+      );
+      debugPrint('[NotificationService] cancelAll error: $e');
+    }
   }
 }

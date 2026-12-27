@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_diagnostic_logger.dart';
 import '../services/bug_report_service.dart';
 import '../services/google_sync_service.dart';
 import '../theme/app_theme.dart';
@@ -112,35 +113,114 @@ class SettingsScreen extends StatefulWidget {
       ValueNotifier<String?>(null);
 
   static bool _prefsInitialized = false;
+  static Future<void>? _prefsLoadFuture;
 
-  static Future<void> ensureSyncPrefsLoaded() async {
-    if (_prefsInitialized) return;
-    _prefsInitialized = true;
+  @visibleForTesting
+  static void resetSyncPrefsCacheForTesting() {
+    _prefsInitialized = false;
+    _prefsLoadFuture = null;
+    googleEmailNotifier.value = null;
+    googleCalendarSyncNotifier.value = false;
+    googleTasksSyncNotifier.value = false;
+    googleDriveSyncNotifier.value = false;
+  }
+
+  static Future<void> ensureSyncPrefsLoaded({
+    SharedPreferences? prefs,
+    Duration timeout = const Duration(seconds: 2),
+    @visibleForTesting Future<SharedPreferences> Function()? prefsProvider,
+  }) {
+    if (_prefsInitialized) return Future<void>.value();
+    final inFlight = _prefsLoadFuture;
+    if (inFlight != null) return inFlight;
+
+    final future = _performEnsureSyncPrefsLoaded(
+      prefs: prefs,
+      timeout: timeout,
+      prefsProvider: prefsProvider,
+    );
+    _prefsLoadFuture = future;
+    future.whenComplete(() {
+      if (identical(_prefsLoadFuture, future)) {
+        _prefsLoadFuture = null;
+      }
+    });
+    return future;
+  }
+
+  static Future<void> _performEnsureSyncPrefsLoaded({
+    SharedPreferences? prefs,
+    required Duration timeout,
+    Future<SharedPreferences> Function()? prefsProvider,
+  }) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedEmail = prefs.getString(prefKeyGoogleEmail);
+      final resolvedPrefs = prefs ??
+          await (prefsProvider ?? SharedPreferences.getInstance)()
+              .timeout(timeout);
+      final savedEmail = resolvedPrefs.getString(prefKeyGoogleEmail);
       // 과거 모의 이메일(bygo.local.sync@gmail.com)이나 이메일 없는 상태 정리
       if (savedEmail == null ||
           savedEmail.trim().isEmpty ||
           savedEmail == 'bygo.local.sync@gmail.com') {
-        await prefs.remove(prefKeyGoogleEmail);
-        await prefs.setBool(prefKeyGoogleCalSync, false);
-        await prefs.setBool(prefKeyGoogleTaskSync, false);
-        await prefs.setBool(prefKeyGoogleDriveSync, false);
         googleEmailNotifier.value = null;
         googleCalendarSyncNotifier.value = false;
         googleTasksSyncNotifier.value = false;
         googleDriveSyncNotifier.value = false;
+
+        final hasEmailKey = resolvedPrefs.containsKey(prefKeyGoogleEmail);
+        final hasCalTrue = resolvedPrefs.getBool(prefKeyGoogleCalSync) == true;
+        final hasTaskTrue =
+            resolvedPrefs.getBool(prefKeyGoogleTaskSync) == true;
+        final hasDriveTrue =
+            resolvedPrefs.getBool(prefKeyGoogleDriveSync) == true;
+
+        if (hasEmailKey || hasCalTrue || hasTaskTrue || hasDriveTrue) {
+          try {
+            if (hasEmailKey) {
+              await resolvedPrefs.remove(prefKeyGoogleEmail).timeout(timeout);
+            }
+            if (hasCalTrue) {
+              await resolvedPrefs
+                  .setBool(prefKeyGoogleCalSync, false)
+                  .timeout(timeout);
+            }
+            if (hasTaskTrue) {
+              await resolvedPrefs
+                  .setBool(prefKeyGoogleTaskSync, false)
+                  .timeout(timeout);
+            }
+            if (hasDriveTrue) {
+              await resolvedPrefs
+                  .setBool(prefKeyGoogleDriveSync, false)
+                  .timeout(timeout);
+            }
+          } catch (e, st) {
+            AppDiagnosticLogger.instance.record(
+              'SettingsScreen.cleanupSyncPrefs',
+              e,
+              stackTrace: st,
+            );
+          }
+        }
+        _prefsInitialized = true;
         return;
       }
       googleEmailNotifier.value = savedEmail;
       googleCalendarSyncNotifier.value =
-          prefs.getBool(prefKeyGoogleCalSync) ?? false;
+          resolvedPrefs.getBool(prefKeyGoogleCalSync) ?? false;
       googleTasksSyncNotifier.value =
-          prefs.getBool(prefKeyGoogleTaskSync) ?? false;
+          resolvedPrefs.getBool(prefKeyGoogleTaskSync) ?? false;
       googleDriveSyncNotifier.value =
-          prefs.getBool(prefKeyGoogleDriveSync) ?? false;
-    } catch (_) {}
+          resolvedPrefs.getBool(prefKeyGoogleDriveSync) ?? false;
+      _prefsInitialized = true;
+    } catch (e, st) {
+      _prefsInitialized = false;
+      AppDiagnosticLogger.instance.record(
+        'SettingsScreen.ensureSyncPrefsLoaded',
+        e,
+        stackTrace: st,
+      );
+    }
   }
 
   @override
@@ -191,11 +271,21 @@ class _SettingsScreenState extends State<SettingsScreen>
       final prefs = await SharedPreferences.getInstance();
       final savedDaily = prefs.getBool(SettingsScreen.prefKeyAutoResetDaily);
       final savedTime = prefs.getString(SettingsScreen.prefKeyDailyResetTime);
+      final savedScheduleNotifs =
+          prefs.getBool(NotificationService.prefKeyScheduleNotifs);
+      final savedTodoNotifs =
+          prefs.getBool(NotificationService.prefKeyTodoNotifs);
       if (!mounted) return;
       setState(() {
         if (savedDaily != null) _localAutoResetDaily = savedDaily;
         if (savedTime != null && _hourOptions.contains(savedTime)) {
           _localDailyResetTime = savedTime;
+        }
+        if (savedScheduleNotifs != null) {
+          _scheduleNotifsEnabled = savedScheduleNotifs;
+        }
+        if (savedTodoNotifs != null) {
+          _todoNotifsEnabled = savedTodoNotifs;
         }
       });
     } catch (_) {}

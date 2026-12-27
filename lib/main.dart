@@ -46,16 +46,37 @@ void main() async {
     }
     return false;
   };
-  await NotificationService.instance.init();
   final storage = StorageService();
-  final initialThemeMode = await storage.loadThemeMode();
-  final initialSeedColor = await storage.loadSeedColor();
+  final startupTheme = await loadBootstrapThemePrefs(storage: storage);
   runApp(
     BygoApp(
-      initialThemeMode: initialThemeMode,
-      initialSeedColorValue: initialSeedColor,
+      initialThemeMode: startupTheme.themeMode,
+      initialSeedColorValue: startupTheme.seedColorValue,
+      storageService: storage,
     ),
   );
+}
+
+@visibleForTesting
+Future<StartupThemePrefs> loadBootstrapThemePrefs({
+  StorageService? storage,
+  Duration timeout = const Duration(milliseconds: 500),
+}) async {
+  try {
+    return await (storage ?? StorageService())
+        .loadStartupThemePrefs(timeout: timeout);
+  } catch (e, st) {
+    AppDiagnosticLogger.instance.record(
+      'main.loadBootstrapThemePrefs',
+      e,
+      stackTrace: st,
+    );
+    return StartupThemePrefs(
+      themeMode: ThemeMode.system,
+      seedColorValue: Colors.indigo.toARGB32(),
+      timedOutOrFailed: true,
+    );
+  }
 }
 
 /// 준비시간 ~ 일정 시간 내에 동일한 상황(또는 태그)을 공유하는 상황 및 일정 묶음
@@ -72,11 +93,17 @@ class ActivePrepGroup {
 class BygoApp extends StatefulWidget {
   final ThemeMode initialThemeMode;
   final int? initialSeedColorValue;
+  final StorageService? storageService;
+  final Future<bool> Function()? initNotificationsOverride;
+  final Duration startupLoadTimeout;
 
   const BygoApp({
     super.key,
     this.initialThemeMode = ThemeMode.system,
     this.initialSeedColorValue,
+    this.storageService,
+    this.initNotificationsOverride,
+    this.startupLoadTimeout = const Duration(seconds: 4),
   });
 
   @override
@@ -88,7 +115,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   //static const String _prefGoogleTaskSync = 'bygo_google_tasks_sync_enabled';
   //static const String _prefGoogleEmail = 'bygo_google_connected_email';
 
-  final StorageService _storage = StorageService();
+  late final StorageService _storage;
   final PageController _pageController = PageController();
   final GlobalKey<ScaffoldMessengerState> _messengerKey =
       GlobalKey<ScaffoldMessengerState>();
@@ -109,6 +136,9 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   int? _programmaticTargetPage;
   String? _lastHomeWidgetDigest;
   bool _isLoaded = false;
+  bool _storageLoadFailed = false;
+  bool _hasRequestedStartupNotifPermissions = false;
+  int _loadGeneration = 0;
 
   // --- 구글 캘린더 / 태스크 양방향 동기화 상태 ---
   bool _isGoogleCalendarSynced = false;
@@ -135,13 +165,14 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _storage = widget.storageService ?? StorageService();
     _themeMode = widget.initialThemeMode;
     if (widget.initialSeedColorValue != null) {
       _seedColorValue = widget.initialSeedColorValue!;
     }
     WidgetsBinding.instance.addObserver(this);
     NotificationService.instance.onNotificationPayload.addListener(_handleNotificationPayload);
-    _loadInitialData();
+    _loadInitialData(isStartup: true);
   }
 
   @override
@@ -158,15 +189,33 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (_storageLoadFailed) {
+        _loadInitialData(isStartup: false);
+        return;
+      }
       _evaluateScheduleLifecycle();
       _triggerBackgroundAutoSync();
     }
   }
 
   void _handleNotificationPayload() {
+    if (!_isLoaded) return;
     final payload = NotificationService.instance.onNotificationPayload.value;
     if (payload == null || payload.isEmpty) return;
     NotificationService.instance.onNotificationPayload.value = null;
+
+    void navigateTo(int targetPage) {
+      if (!mounted) return;
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(targetPage);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _pageController.hasClients) {
+            _pageController.jumpToPage(targetPage);
+          }
+        });
+      }
+    }
 
     if (payload.startsWith('schedule:')) {
       final scheduleId = payload.replaceFirst('schedule:', '');
@@ -180,68 +229,110 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
             _selectedSituationId = sit.id;
             _currentIndex = 2;
           });
-          _pageController.jumpToPage(2);
+          navigateTo(2);
           return;
         }
       }
       setState(() => _currentIndex = 0);
-      _pageController.jumpToPage(0);
+      navigateTo(0);
     } else if (payload.startsWith('todo:')) {
       setState(() => _currentIndex = 1);
-      _pageController.jumpToPage(1);
+      navigateTo(1);
     }
   }
-  Future<void> _loadInitialData() async {
-    await SettingsScreen.ensureSyncPrefsLoaded();
-    final schedulesResult = await _storage.loadSchedulesWithStatus();
-    final situationsResult = await _storage.loadSituationsWithStatus();
-    final todosResult = await _storage.loadTodosWithStatus();
-    final schedules = schedulesResult.items;
-    final situations = situationsResult.items;
-    final todos = todosResult.items;
-    final themeMode = await _storage.loadThemeMode();
-    final seedColor = await _storage.loadSeedColor();
-    final showTips = await _storage.loadShowTips();
-    final showKoreanHolidays = await _storage.loadShowKoreanHolidays();
-    final autoReset = await _storage.loadAutoResetOnScheduleTime();
-    final resetKeys = await _storage.loadResetExecutedKeys();
 
-    bool autoResetDaily = true;
-    String dailyResetTime = '00:00';
-    String? lastDailyResetKey;
+  Future<void> _loadInitialData({bool isStartup = false}) async {
+    final generation = ++_loadGeneration;
+    StartupDataSnapshot? snapshot;
+    bool loadSucceeded = false;
+
     try {
-      autoResetDaily = await _storage.loadAutoResetDaily();
-      dailyResetTime = await _storage.loadDailyResetTime();
-      lastDailyResetKey = await _storage.loadLastDailyResetKey();
-    } catch (_) {}
+      snapshot = await _storage
+          .loadStartupData(timeout: widget.startupLoadTimeout)
+          .timeout(widget.startupLoadTimeout + const Duration(milliseconds: 500));
+      if (!mounted || generation != _loadGeneration) return;
 
-    if (!mounted) return;
-    setState(() {
-      // 동기화 시 오프라인 삭제(tombstone)가 유실되지 않도록 isDeleted 항목을 메모리에 유지
-      _schedules = schedules;
-      _situations = situations;
-      _todos = todos;
-      _themeMode = themeMode;
-      _seedColorValue = seedColor;
-      _showTips = showTips;
-      _showKoreanHolidays = showKoreanHolidays;
-      _autoResetOnScheduleTime = autoReset;
-      _autoResetDaily = autoResetDaily;
-      _dailyResetTime = dailyResetTime;
-      _lastDailyResetKey = lastDailyResetKey;
-      _resetExecutedKeys = resetKeys;
-      _isGoogleCalendarSynced = SettingsScreen.googleCalendarSyncNotifier.value;
-      _isGoogleTasksSynced = SettingsScreen.googleTasksSyncNotifier.value;
-      _googleConnectedEmail = SettingsScreen.googleEmailNotifier.value;
-      _selectedSituationId ??=
-          situations.isNotEmpty ? situations.first.id : null;
-      _isLoaded = true;
-    });
+      if (!snapshot.storageUnavailable) {
+        await SettingsScreen.ensureSyncPrefsLoaded(
+          prefs: snapshot.prefs,
+          timeout: const Duration(seconds: 2),
+        );
+        loadSucceeded = true;
+      }
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'BygoApp.loadInitialData',
+        e,
+        stackTrace: st,
+      );
+      loadSucceeded = false;
+    } finally {
+      if (mounted && generation == _loadGeneration) {
+        if (loadSucceeded && snapshot != null) {
+          final loadedSnapshot = snapshot;
+          final schedules = loadedSnapshot.schedulesResult.items;
+          final situations = loadedSnapshot.situationsResult.items;
+          final todos = loadedSnapshot.todosResult.items;
+          setState(() {
+            // 동기화 시 오프라인 삭제(tombstone)가 유실되지 않도록 isDeleted 항목을 메모리에 유지
+            _schedules = schedules;
+            _situations = situations;
+            _todos = todos;
+            _themeMode = loadedSnapshot.themeMode;
+            _seedColorValue = loadedSnapshot.seedColorValue;
+            _showTips = loadedSnapshot.showTips;
+            _showKoreanHolidays = loadedSnapshot.showKoreanHolidays;
+            _autoResetOnScheduleTime = loadedSnapshot.autoResetOnScheduleTime;
+            _autoResetDaily = loadedSnapshot.autoResetDaily;
+            _dailyResetTime = loadedSnapshot.dailyResetTime;
+            _lastDailyResetKey = loadedSnapshot.lastDailyResetKey;
+            _resetExecutedKeys = loadedSnapshot.resetExecutedKeys;
+            _isGoogleCalendarSynced =
+                SettingsScreen.googleCalendarSyncNotifier.value;
+            _isGoogleTasksSynced = SettingsScreen.googleTasksSyncNotifier.value;
+            _googleConnectedEmail = SettingsScreen.googleEmailNotifier.value;
+            _selectedSituationId ??=
+                situations.isNotEmpty ? situations.first.id : null;
+            _storageLoadFailed = false;
+            _isLoaded = true;
+          });
+        } else {
+          setState(() {
+            if (!_isLoaded && _situations.isEmpty && snapshot != null) {
+              _situations = snapshot.situationsResult.items;
+              _selectedSituationId ??=
+                  _situations.isNotEmpty ? _situations.first.id : null;
+            }
+            _storageLoadFailed = true;
+            _isLoaded = true;
+          });
+        }
+      }
+    }
+
+    if (!mounted || generation != _loadGeneration) return;
+
+    if (!loadSucceeded || snapshot == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _messengerKey.currentState?.clearSnackBars();
+        _messengerKey.currentState?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              '저장 데이터를 불러오지 못했습니다. 상단의 다시 불러오기로 재시도해 주세요.',
+            ),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 4),
+          ),
+        );
+      });
+      return;
+    }
 
     final failedResults = <StorageLoadResult<dynamic>>[
-      if (schedulesResult.hasError) schedulesResult,
-      if (situationsResult.hasError) situationsResult,
-      if (todosResult.hasError) todosResult,
+      if (snapshot.schedulesResult.hasError) snapshot.schedulesResult,
+      if (snapshot.situationsResult.hasError) snapshot.situationsResult,
+      if (snapshot.todosResult.hasError) snapshot.todosResult,
     ];
     if (failedResults.isNotEmpty) {
       final allBackedUp = failedResults.every((r) => r.rawBackupSaved);
@@ -258,16 +349,58 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
           ),
         );
       });
+    } else if (!isStartup) {
+      _messengerKey.currentState?.hideCurrentSnackBar();
     }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _handleNotificationPayload();
+    });
 
     _startLifecycleTimer();
     _triggerBackgroundAutoSync();
 
-    // 알림 권한 확인 및 초기 스케줄링 동기화
-    await NotificationService.instance.requestPermissions();
-    final sitMap = {for (var s in _situations) s.name: s};
-    await NotificationService.instance.syncScheduleNotifications(_schedules, situations: sitMap);
-    await NotificationService.instance.syncTodoNotifications(_todos);
+    final shouldRequestPermissions =
+        isStartup || !_hasRequestedStartupNotifPermissions;
+    if (shouldRequestPermissions) {
+      _hasRequestedStartupNotifPermissions = true;
+    }
+    unawaited(
+      _initializeNotificationsAndSync(
+        requestPermissions: shouldRequestPermissions,
+      ),
+    );
+  }
+
+  Future<void> _initializeNotificationsAndSync({
+    required bool requestPermissions,
+  }) async {
+    try {
+      final ready = widget.initNotificationsOverride != null
+          ? await widget.initNotificationsOverride!()
+          : await NotificationService.instance.init();
+      if (!ready || !mounted || _storageLoadFailed) return;
+
+      if (requestPermissions) {
+        await NotificationService.instance.requestPermissions();
+      }
+      if (!mounted || _storageLoadFailed) return;
+
+      final sitMap = {for (var s in _situations) s.name: s};
+      await NotificationService.instance.syncScheduleNotifications(
+        _schedules,
+        situations: sitMap,
+      );
+      if (!mounted || _storageLoadFailed) return;
+      await NotificationService.instance.syncTodoNotifications(_todos);
+    } catch (e, st) {
+      AppDiagnosticLogger.instance.record(
+        'BygoApp.initNotifications',
+        e,
+        stackTrace: st,
+      );
+    }
   }
 
   void _startLifecycleTimer() {
@@ -285,6 +418,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   // 구글 캘린더 / 태스크 양방향 동기화 제어
   // ===========================================================================
   Future<void> _triggerBackgroundAutoSync() async {
+    if (_storageLoadFailed) return;
     final savedEmail = SettingsScreen.googleEmailNotifier.value;
     if (savedEmail == null || savedEmail.trim().isEmpty) {
       return;
@@ -705,7 +839,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   }
 
   void _evaluateScheduleLifecycle() {
-    if (!mounted || !_isLoaded) return;
+    if (!mounted || !_isLoaded || _storageLoadFailed) return;
     final now = DateTime.now();
     final today = _dateOnly(now);
     final todayKey = Schedule.dateKey(today);
@@ -1279,6 +1413,50 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                 ),
                 body: Column(
                   children: [
+                    if (_storageLoadFailed)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        color: Theme.of(innerContext).colorScheme.errorContainer,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 18,
+                              color: Theme.of(innerContext)
+                                  .colorScheme
+                                  .onErrorContainer,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '저장 데이터를 불러오지 못했습니다.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: Theme.of(innerContext)
+                                      .colorScheme
+                                      .onErrorContainer,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  _loadInitialData(isStartup: false),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              child: const Text('다시 불러오기'),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (_showHomeWidgetPanel)
                       _buildHomeScreenWidgetCard(
                         _getActivePrepGroups(DateTime.now()),

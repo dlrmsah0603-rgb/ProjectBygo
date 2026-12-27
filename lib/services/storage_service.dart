@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
@@ -25,6 +26,52 @@ class StorageLoadResult<T> {
   });
 
   bool get rawBackupSaved => rawBackupKey != null;
+}
+
+class StartupThemePrefs {
+  final ThemeMode themeMode;
+  final int seedColorValue;
+  final bool timedOutOrFailed;
+
+  const StartupThemePrefs({
+    required this.themeMode,
+    required this.seedColorValue,
+    this.timedOutOrFailed = false,
+  });
+}
+
+class StartupDataSnapshot {
+  final SharedPreferences? prefs;
+  final StorageLoadResult<Schedule> schedulesResult;
+  final StorageLoadResult<Situation> situationsResult;
+  final StorageLoadResult<TodoItem> todosResult;
+  final ThemeMode themeMode;
+  final int seedColorValue;
+  final bool showTips;
+  final bool showKoreanHolidays;
+  final bool autoResetOnScheduleTime;
+  final Set<String> resetExecutedKeys;
+  final bool autoResetDaily;
+  final String dailyResetTime;
+  final String? lastDailyResetKey;
+  final bool storageUnavailable;
+
+  const StartupDataSnapshot({
+    required this.prefs,
+    required this.schedulesResult,
+    required this.situationsResult,
+    required this.todosResult,
+    required this.themeMode,
+    required this.seedColorValue,
+    required this.showTips,
+    required this.showKoreanHolidays,
+    required this.autoResetOnScheduleTime,
+    required this.resetExecutedKeys,
+    required this.autoResetDaily,
+    required this.dailyResetTime,
+    required this.lastDailyResetKey,
+    this.storageUnavailable = false,
+  });
 }
 
 class StorageService {
@@ -58,7 +105,8 @@ class StorageService {
     final backupKey = '${key}_corrupted_backup';
     final timestampKey = '${key}_corrupted_at';
     try {
-      final rawSaved = await _setString(prefs, backupKey, raw);
+      final rawSaved = await _setString(prefs, backupKey, raw)
+          .timeout(const Duration(seconds: 2));
       if (!rawSaved) {
         debugPrint(
           '[StorageService] Failed to backup corrupted raw data for $key (setString returned false).',
@@ -69,7 +117,7 @@ class StorageService {
         prefs,
         timestampKey,
         DateTime.now().toIso8601String(),
-      );
+      ).timeout(const Duration(seconds: 2));
       if (!tsSaved) {
         debugPrint(
           '[StorageService] Failed to save corrupted backup timestamp for $key (setString returned false).',
@@ -158,10 +206,196 @@ class StorageService {
   static const MethodChannel _widgetChannel =
       MethodChannel('com.bygo.app/widget');
 
-  // --- 1. 일정(Schedules) 저장 및 불러오기 ---
-  Future<StorageLoadResult<Schedule>> loadSchedulesWithStatus() async {
+  // --- 0. 앱 시작 부트스트랩 / 단일 prefs 안전 로딩 ---
+  static ThemeMode _readThemeModeFromPrefs(SharedPreferences prefs) {
     try {
-      final prefs = await _prefsProvider();
+      final modeStr = prefs.getString(_keyThemeMode);
+      switch (modeStr) {
+        case 'light':
+          return ThemeMode.light;
+        case 'dark':
+          return ThemeMode.dark;
+        default:
+          return ThemeMode.system;
+      }
+    } catch (_) {
+      return ThemeMode.system;
+    }
+  }
+
+  static int _readSeedColorFromPrefs(SharedPreferences prefs) {
+    try {
+      return prefs.getInt(_keySeedColor) ?? Colors.indigo.toARGB32();
+    } catch (_) {
+      return Colors.indigo.toARGB32();
+    }
+  }
+
+  StartupDataSnapshot _unavailableStartupSnapshot() {
+    return StartupDataSnapshot(
+      prefs: null,
+      schedulesResult: const StorageLoadResult<Schedule>(
+        items: [],
+        hasError: true,
+        errorMessage: '저장소를 불러오지 못했습니다.',
+      ),
+      situationsResult: StorageLoadResult<Situation>(
+        items: _defaultSituations(),
+        hasError: true,
+        errorMessage: '저장소를 불러오지 못했습니다.',
+      ),
+      todosResult: const StorageLoadResult<TodoItem>(
+        items: [],
+        hasError: true,
+        errorMessage: '저장소를 불러오지 못했습니다.',
+      ),
+      themeMode: ThemeMode.system,
+      seedColorValue: Colors.indigo.toARGB32(),
+      showTips: true,
+      showKoreanHolidays: true,
+      autoResetOnScheduleTime: true,
+      resetExecutedKeys: <String>{},
+      autoResetDaily: true,
+      dailyResetTime: '00:00',
+      lastDailyResetKey: null,
+      storageUnavailable: true,
+    );
+  }
+
+  Future<StartupThemePrefs> loadStartupThemePrefs({
+    Duration timeout = const Duration(milliseconds: 500),
+  }) async {
+    try {
+      final prefs = await _prefsProvider().timeout(timeout);
+      return StartupThemePrefs(
+        themeMode: _readThemeModeFromPrefs(prefs),
+        seedColorValue: _readSeedColorFromPrefs(prefs),
+      );
+    } catch (e) {
+      debugPrint('[StorageService] loadStartupThemePrefs fallback: $e');
+      return StartupThemePrefs(
+        themeMode: ThemeMode.system,
+        seedColorValue: Colors.indigo.toARGB32(),
+        timedOutOrFailed: true,
+      );
+    }
+  }
+
+  Future<SharedPreferences?> _obtainPrefsWithRetry({
+    required Duration timeout,
+    int maxAttempts = 2,
+    Duration retryDelay = const Duration(milliseconds: 150),
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    final effectiveAttempts = maxAttempts < 1 ? 1 : maxAttempts;
+    for (int attempt = 1; attempt <= effectiveAttempts; attempt++) {
+      final remaining = timeout - stopwatch.elapsed;
+      if (remaining <= Duration.zero) {
+        return null;
+      }
+      try {
+        return await _prefsProvider().timeout(remaining);
+      } on TimeoutException catch (e) {
+        debugPrint('[StorageService] _obtainPrefsWithRetry timeout: $e');
+        return null;
+      } catch (e) {
+        debugPrint(
+          '[StorageService] _obtainPrefsWithRetry attempt $attempt/$effectiveAttempts error: $e',
+        );
+        if (attempt >= effectiveAttempts) {
+          return null;
+        }
+        final delayRemaining = timeout - stopwatch.elapsed;
+        if (delayRemaining <= Duration.zero) {
+          return null;
+        }
+        final sleep = retryDelay < delayRemaining ? retryDelay : delayRemaining;
+        await Future<void>.delayed(sleep);
+      }
+    }
+    return null;
+  }
+
+  Future<StartupDataSnapshot> loadStartupData({
+    Duration timeout = const Duration(seconds: 4),
+    int maxAttempts = 2,
+    Duration retryDelay = const Duration(milliseconds: 150),
+  }) async {
+    try {
+      final prefs = await _obtainPrefsWithRetry(
+        timeout: timeout,
+        maxAttempts: maxAttempts,
+        retryDelay: retryDelay,
+      );
+      if (prefs == null) {
+        return _unavailableStartupSnapshot();
+      }
+
+      final schedulesResult = await _loadSchedulesFromPrefs(prefs);
+      final situationsResult = await _loadSituationsFromPrefs(prefs);
+      final todosResult = await _loadTodosFromPrefs(prefs);
+
+      bool showTips = true;
+      bool showKoreanHolidays = true;
+      bool autoResetOnScheduleTime = true;
+      Set<String> resetExecutedKeys = <String>{};
+      bool autoResetDaily = true;
+      String dailyResetTime = '00:00';
+      String? lastDailyResetKey;
+
+      try {
+        showTips = prefs.getBool(_keyShowTips) ?? true;
+      } catch (_) {}
+      try {
+        showKoreanHolidays = prefs.getBool(_keyShowKoreanHolidays) ?? true;
+      } catch (_) {}
+      try {
+        autoResetOnScheduleTime = prefs.getBool(_keyAutoResetOnTime) ?? true;
+      } catch (_) {}
+      try {
+        final list = prefs.getStringList(_keyResetExecutedKeys);
+        if (list != null) resetExecutedKeys = list.toSet();
+      } catch (_) {}
+      try {
+        autoResetDaily = prefs.getBool(_keyAutoResetDaily) ?? true;
+      } catch (_) {}
+      try {
+        final saved = prefs.getString(_keyDailyResetTime);
+        if (saved != null && saved.contains(':')) {
+          dailyResetTime = saved;
+        }
+      } catch (_) {}
+      try {
+        lastDailyResetKey = prefs.getString(_keyLastDailyResetKey);
+      } catch (_) {}
+
+      return StartupDataSnapshot(
+        prefs: prefs,
+        schedulesResult: schedulesResult,
+        situationsResult: situationsResult,
+        todosResult: todosResult,
+        themeMode: _readThemeModeFromPrefs(prefs),
+        seedColorValue: _readSeedColorFromPrefs(prefs),
+        showTips: showTips,
+        showKoreanHolidays: showKoreanHolidays,
+        autoResetOnScheduleTime: autoResetOnScheduleTime,
+        resetExecutedKeys: resetExecutedKeys,
+        autoResetDaily: autoResetDaily,
+        dailyResetTime: dailyResetTime,
+        lastDailyResetKey: lastDailyResetKey,
+        storageUnavailable: false,
+      );
+    } catch (e) {
+      debugPrint('[StorageService] loadStartupData unexpected error: $e');
+      return _unavailableStartupSnapshot();
+    }
+  }
+
+  // --- 1. 일정(Schedules) 저장 및 불러오기 ---
+  Future<StorageLoadResult<Schedule>> _loadSchedulesFromPrefs(
+    SharedPreferences prefs,
+  ) async {
+    try {
       final raw = prefs.getString(_keySchedules);
       if (raw == null || raw.isEmpty) {
         return const StorageLoadResult<Schedule>(items: []);
@@ -239,6 +473,20 @@ class StorageService {
     }
   }
 
+  Future<StorageLoadResult<Schedule>> loadSchedulesWithStatus() async {
+    try {
+      final prefs = await _prefsProvider();
+      return await _loadSchedulesFromPrefs(prefs);
+    } catch (e) {
+      debugPrint('[StorageService] loadSchedules unexpected error: $e');
+      return const StorageLoadResult<Schedule>(
+        items: [],
+        hasError: true,
+        errorMessage: '일정 데이터를 불러오는 중 오류가 발생했습니다.',
+      );
+    }
+  }
+
   Future<List<Schedule>> loadSchedules() async {
     return (await loadSchedulesWithStatus()).items;
   }
@@ -255,9 +503,10 @@ class StorageService {
   }
 
   // --- 2. 외출 상황 및 체크리스트(Situations) 저장 및 불러오기 ---
-  Future<StorageLoadResult<Situation>> loadSituationsWithStatus() async {
+  Future<StorageLoadResult<Situation>> _loadSituationsFromPrefs(
+    SharedPreferences prefs,
+  ) async {
     try {
-      final prefs = await _prefsProvider();
       final raw = prefs.getString(_keySituations);
       if (raw == null || raw.isEmpty) {
         return StorageLoadResult<Situation>(items: _defaultSituations());
@@ -337,6 +586,20 @@ class StorageService {
     }
   }
 
+  Future<StorageLoadResult<Situation>> loadSituationsWithStatus() async {
+    try {
+      final prefs = await _prefsProvider();
+      return await _loadSituationsFromPrefs(prefs);
+    } catch (e) {
+      debugPrint('[StorageService] loadSituations unexpected error: $e');
+      return StorageLoadResult<Situation>(
+        items: _defaultSituations(),
+        hasError: true,
+        errorMessage: '상황 데이터를 불러오는 중 오류가 발생했습니다.',
+      );
+    }
+  }
+
   Future<List<Situation>> loadSituations() async {
     return (await loadSituationsWithStatus()).items;
   }
@@ -382,9 +645,10 @@ class StorageService {
   }
 
   // --- 3. 할 일(Todos) 저장 및 불러오기 ---
-  Future<StorageLoadResult<TodoItem>> loadTodosWithStatus() async {
+  Future<StorageLoadResult<TodoItem>> _loadTodosFromPrefs(
+    SharedPreferences prefs,
+  ) async {
     try {
-      final prefs = await _prefsProvider();
       final raw = prefs.getString(_keyTodos);
       if (raw == null || raw.isEmpty) {
         return const StorageLoadResult<TodoItem>(items: []);
@@ -452,6 +716,20 @@ class StorageService {
       }
 
       return StorageLoadResult<TodoItem>(items: items);
+    } catch (e) {
+      debugPrint('[StorageService] loadTodos unexpected error: $e');
+      return const StorageLoadResult<TodoItem>(
+        items: [],
+        hasError: true,
+        errorMessage: '할 일 데이터를 불러오는 중 오류가 발생했습니다.',
+      );
+    }
+  }
+
+  Future<StorageLoadResult<TodoItem>> loadTodosWithStatus() async {
+    try {
+      final prefs = await _prefsProvider();
+      return await _loadTodosFromPrefs(prefs);
     } catch (e) {
       debugPrint('[StorageService] loadTodos unexpected error: $e');
       return const StorageLoadResult<TodoItem>(
