@@ -669,4 +669,53 @@ void main() {
     );
     expect(titleField.autofocus, isFalse);
   });
+
+  testWidgets(
+      'Detail empty state does not overflow in short split-screen aspect ratios',
+      (tester) async {
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Future<void> pumpAt(Size physicalSize, DateTime day) async {
+      tester.view.physicalSize = physicalSize;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+            useMaterial3: true,
+          ),
+          home: CalendarScreen(
+            key: UniqueKey(),
+            schedules: const [],
+            situations: const [],
+            showTips: false,
+            showHolidays: true,
+            initialFocusedDay: day,
+            onSchedulesChanged: (_) {},
+            onSituationsChanged: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    // Split-screen height (~410x480 logical px) on non-holiday and holiday
+    await pumpAt(const Size(820, 960), DateTime(2027, 1, 2));
+    await pumpAt(const Size(820, 960), DateTime(2027, 1, 1));
+
+    // Even tighter split-screen (~410x380 logical px) + drag handle down to expanded
+    await pumpAt(const Size(820, 760), DateTime(2027, 1, 1));
+    final dragHandleFinder = find.byWidgetPredicate(
+      (w) =>
+          w is GestureDetector &&
+          w.behavior == HitTestBehavior.opaque &&
+          w.onVerticalDragUpdate != null &&
+          w.onVerticalDragEnd != null,
+    );
+    await tester.drag(dragHandleFinder, const Offset(0, 260));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

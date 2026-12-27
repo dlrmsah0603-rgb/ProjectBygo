@@ -1663,7 +1663,7 @@ class _CalendarScreenState extends State<CalendarScreen>
         final eventAreaTop = cellContentTopOffset +
             dateRowHeight +
             (reserveHolidayRow ? holidayRowHeight : 0.0);
-        final eventAvailableHeight = cellH - eventAreaTop - 2.0;
+        final eventAvailableHeight = cellH - eventAreaTop - 2.6;
 
         if (eventAvailableHeight < badgeHeight) {
           return cellDecoration;
@@ -1768,7 +1768,7 @@ class _CalendarScreenState extends State<CalendarScreen>
     final eventAreaTop = cellContentTopOffset +
         dateRowHeight +
         (reserveHolidayRow ? holidayRowHeight : 0.0);
-    final eventAvailableHeight = cellH - eventAreaTop - 2.0;
+    final eventAvailableHeight = cellH - eventAreaTop - 2.6;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2139,14 +2139,33 @@ class _CalendarScreenState extends State<CalendarScreen>
   }
 
 
+  double _maxSafeCalendarHeight(double maxHeight) {
+    // Reserve vertical room for filter bar, drag handle, divider, and selected-day header
+    const double chromeHeight = 124.0;
+    final available = maxHeight - chromeHeight;
+    if (available <= 140.0) {
+      return available > 80.0 ? available : 80.0;
+    }
+    return available.clamp(140.0, 620.0);
+  }
+
   double _targetHeightForStage(_CalendarHeightStage stage, double maxHeight) {
+    final maxSafe = _maxSafeCalendarHeight(maxHeight);
     switch (stage) {
       case _CalendarHeightStage.twoWeeks:
-        return (maxHeight * 0.30).clamp(185.0, 260.0);
+        final minH = 185.0 < maxSafe ? 185.0 : maxSafe;
+        final maxH = 260.0 < maxSafe ? 260.0 : maxSafe;
+        return (maxHeight * 0.30).clamp(minH, maxH);
       case _CalendarHeightStage.month:
-        return (maxHeight * 0.52).clamp(320.0, 430.0);
+        final minH = maxHeight >= 600.0 ? 320.0 : 200.0;
+        final clampedMin = minH < maxSafe ? minH : maxSafe;
+        final clampedMax = 430.0 < maxSafe ? 430.0 : maxSafe;
+        return (maxHeight * 0.52).clamp(clampedMin, clampedMax);
       case _CalendarHeightStage.expanded:
-        return (maxHeight * 0.74).clamp(440.0, 620.0);
+        final minH = maxHeight >= 640.0 ? 440.0 : 240.0;
+        final clampedMin = minH < maxSafe ? minH : maxSafe;
+        final clampedMax = 620.0 < maxSafe ? 620.0 : maxSafe;
+        return (maxHeight * 0.74).clamp(clampedMin, clampedMax);
     }
   }
 
@@ -2508,9 +2527,12 @@ class _CalendarScreenState extends State<CalendarScreen>
                       behavior: HitTestBehavior.opaque,
                       onVerticalDragUpdate: (details) {
                         setState(() {
+                          final maxSafe = _maxSafeCalendarHeight(maxH);
+                          final upperDrag = (maxH * 0.78).clamp(80.0, maxSafe);
+                          final lowerDrag = 170.0 < upperDrag ? 170.0 : upperDrag;
                           _dragHeightOverride =
                               (calendarHeight + details.delta.dy)
-                                  .clamp(170.0, maxH * 0.78);
+                                  .clamp(lowerDrag, upperDrag);
                         });
                       },
                       onVerticalDragEnd: (_) {
@@ -2586,67 +2608,86 @@ class _CalendarScreenState extends State<CalendarScreen>
                     // --- 선택된 날짜의 일정 및 할 일 리스트 ---
                     Expanded(
                       child: (daySchedules.isEmpty && dayTodos.isEmpty)
-                          ? Column(
-                              children: [
-                                if (selectedHoliday != null)
-                                  Container(
-                                    key: const ValueKey(
-                                        'selected_day_holiday_banner'),
-                                    width: double.infinity,
-                                    margin: const EdgeInsets.fromLTRB(
-                                        18, 6, 18, 0),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: palette.holidayBg,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.celebration_outlined,
-                                          size: 16,
-                                          color: holidayBannerRed,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            selectedHoliday.name,
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: holidayBannerRed,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                          ? LayoutBuilder(
+                              builder: (context, emptyConstraints) =>
+                                  SingleChildScrollView(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight: (emptyConstraints.maxHeight - 12)
+                                        .clamp(0.0, double.infinity),
                                   ),
-                                Expanded(
-                                  child: Center(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          '${_selectedDay.month}월 ${_selectedDay.day}일에 등록된 일정이 없습니다.',
-                                          style: TextStyle(
-                                            color: palette.inkMuted,
-                                            fontSize: 13.5,
+                                  child: Column(
+                                    mainAxisAlignment: selectedHoliday != null
+                                        ? MainAxisAlignment.start
+                                        : MainAxisAlignment.center,
+                                    children: [
+                                      if (selectedHoliday != null)
+                                        Container(
+                                          key: const ValueKey(
+                                              'selected_day_holiday_banner'),
+                                          width: double.infinity,
+                                          margin: const EdgeInsets.fromLTRB(
+                                              18, 6, 18, 12),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            color: palette.holidayBg,
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                Icons.celebration_outlined,
+                                                size: 16,
+                                                color: holidayBannerRed,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  selectedHoliday.name,
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: holidayBannerRed,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        const SizedBox(height: 8),
-                                        TextButton.icon(
-                                          onPressed: () => _showScheduleDialog(
-                                              targetDate: _selectedDay),
-                                          icon: const Icon(Icons.add, size: 18),
-                                          label:
-                                              const Text('이 날짜에 일정 추가하기'),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 16),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '${_selectedDay.month}월 ${_selectedDay.day}일에 등록된 일정이 없습니다.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: palette.inkMuted,
+                                                fontSize: 13.5,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            TextButton.icon(
+                                              onPressed: () =>
+                                                  _showScheduleDialog(
+                                                      targetDate: _selectedDay),
+                                              icon: const Icon(Icons.add,
+                                                  size: 18),
+                                              label: const Text(
+                                                  '이 날짜에 일정 추가하기'),
+                                            ),
+                                          ],
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
+                              ),
                             )
                           : ListView(
                               padding: const EdgeInsets.fromLTRB(
