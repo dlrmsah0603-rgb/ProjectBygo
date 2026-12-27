@@ -255,12 +255,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        // 1) 상단 바 버튼 순서 검증: 검색 -> 동기화 -> 오늘(제일 오른쪽)
-        final searchRect = tester.getRect(find.byTooltip('일정 검색'));
-        final syncRect = tester.getRect(find.byTooltip('Google 캘린더 동기화'));
+        // 1) 검색/동기화 버튼은 메인 AppBar로 이동하고 '오늘' 버튼은 필터 바 우측 끝에 유지됨
+        expect(find.byTooltip('일정 검색'), findsNothing);
+        expect(find.byTooltip('Google 캘린더 동기화'), findsNothing);
+        final todoChipRect = tester.getRect(find.widgetWithText(FilterChip, '할 일'));
         final todayRect = tester.getRect(find.text('오늘'));
-        expect(searchRect.right, lessThanOrEqualTo(syncRect.left + 4.0));
-        expect(syncRect.right, lessThanOrEqualTo(todayRect.left));
+        expect(todoChipRect.right, lessThan(todayRect.left));
 
         // 2) 연속 가로 바 폭이 단일 셀 폭의 2배 초과
         final cell28Rect = tester.getRect(

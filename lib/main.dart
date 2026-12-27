@@ -164,6 +164,12 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   Timer? _lifecycleTimer;
   DateTime? _lastBackPressedAt;
 
+  // 통합 AppBar 인라인 검색 및 설정 화면 실시간 동기화 상태
+  bool _isSearching = false;
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<int> _settingsVersion = ValueNotifier<int>(0);
+
   @override
   void initState() {
     super.initState();
@@ -185,6 +191,8 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     _calendarDebounceTimer?.cancel();
     _tasksDebounceTimer?.cancel();
     _pageController.dispose();
+    _searchController.dispose();
+    _settingsVersion.dispose();
     super.dispose();
   }
 
@@ -198,6 +206,143 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       _evaluateScheduleLifecycle();
       _triggerBackgroundAutoSync();
     }
+  }
+
+  void _bumpSettingsVersion() => _settingsVersion.value++;
+
+  void _clearSearchFields() {
+    _isSearching = false;
+    _searchQuery = '';
+    _searchController.clear();
+  }
+
+  void _closeSearch() {
+    if (!_isSearching && _searchQuery.isEmpty) return;
+    setState(_clearSearchFields);
+  }
+
+  void _dismissTips() {
+    setState(() => _showTips = false);
+    _bumpSettingsVersion();
+    _storage.saveShowTips(false);
+  }
+
+  String _searchHintForTab(int index) {
+    switch (index) {
+      case 0:
+        return '일정 이름·태그·상황·시간 검색...';
+      case 1:
+        return '할 일·세부 사항·리프레시 검색...';
+      case 2:
+        return '상황·체크리스트 항목 검색...';
+      default:
+        return '검색...';
+    }
+  }
+
+  void _openSettingsPage(BuildContext navContext) {
+    HapticFeedback.selectionClick();
+    Navigator.of(navContext).push(
+      MaterialPageRoute<void>(
+        builder: (routeContext) => ValueListenableBuilder<int>(
+          valueListenable: _settingsVersion,
+          builder: (ctx, _, _) => Scaffold(
+            appBar: AppBar(
+              title: const Text(
+                '설정',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4,
+                ),
+              ),
+              centerTitle: false,
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(1),
+                child: Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: ctx.bygoPalette.hairline,
+                ),
+              ),
+            ),
+            body: SettingsScreen(
+              themeMode: _themeMode,
+              seedColorValue: _seedColorValue,
+              schedules: _schedules,
+              situations: _situations,
+              todos: _todos,
+              showTips: _showTips,
+              showKoreanHolidays: _showKoreanHolidays,
+              autoResetOnScheduleTime: _autoResetOnScheduleTime,
+              autoResetDaily: _autoResetDaily,
+              dailyResetTime: _dailyResetTime,
+              showHomeWidgetPanel: _showHomeWidgetPanel,
+              onThemeModeChanged: (mode) {
+                setState(() => _themeMode = mode);
+                _bumpSettingsVersion();
+                _storage.saveThemeMode(mode);
+              },
+              onSeedColorChanged: (colorVal) {
+                setState(() => _seedColorValue = colorVal);
+                _bumpSettingsVersion();
+                _storage.saveSeedColor(colorVal);
+              },
+              onShowTipsChanged: (val) {
+                setState(() => _showTips = val);
+                _bumpSettingsVersion();
+                _storage.saveShowTips(val);
+              },
+              onShowKoreanHolidaysChanged: (val) {
+                setState(() => _showKoreanHolidays = val);
+                _bumpSettingsVersion();
+                _storage.saveShowKoreanHolidays(val);
+              },
+              onAutoResetChanged: (val) {
+                setState(() => _autoResetOnScheduleTime = val);
+                _bumpSettingsVersion();
+                _storage.saveAutoResetOnScheduleTime(val);
+              },
+              onDailyResetTimeChanged: (val) {
+                setState(() => _dailyResetTime = val);
+                _bumpSettingsVersion();
+                _storage.saveDailyResetTime(val);
+              },
+              onShowHomeWidgetPanelChanged: (val) {
+                setState(() => _showHomeWidgetPanel = val);
+                _bumpSettingsVersion();
+              },
+              onGoogleCalendarSyncChanged: (enabled) {
+                setState(() => _isGoogleCalendarSynced = enabled);
+                _bumpSettingsVersion();
+                if (enabled) {
+                  _syncGoogleCalendar(silent: false);
+                }
+              },
+              onGoogleTasksSyncChanged: (enabled) {
+                setState(() => _isGoogleTasksSynced = enabled);
+                _bumpSettingsVersion();
+                if (enabled) {
+                  _syncGoogleTasks(silent: false);
+                }
+              },
+              onExportBackup: () => _storage.exportBackupJson(),
+              onImportBackup: ([rawJson]) async {
+                if (rawJson == null) return null;
+                final ok = await _storage.importBackupJson(rawJson);
+                if (ok) {
+                  await _loadInitialData();
+                }
+                return ok;
+              },
+              onResetData: () async {
+                await _storage.resetAllData();
+                await _loadInitialData();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _handleNotificationPayload() {
@@ -230,15 +375,22 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
           setState(() {
             _selectedSituationId = sit.id;
             _currentIndex = 2;
+            _clearSearchFields();
           });
           navigateTo(2);
           return;
         }
       }
-      setState(() => _currentIndex = 0);
+      setState(() {
+        _currentIndex = 0;
+        _clearSearchFields();
+      });
       navigateTo(0);
     } else if (payload.startsWith('todo:')) {
-      setState(() => _currentIndex = 1);
+      setState(() {
+        _currentIndex = 1;
+        _clearSearchFields();
+      });
       navigateTo(1);
     }
   }
@@ -300,6 +452,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
             _storageLoadFailed = false;
             _isLoaded = true;
           });
+          _bumpSettingsVersion();
         } else {
           setState(() {
             if (!_isLoaded && _situations.isEmpty && snapshot != null) {
@@ -310,6 +463,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
             _storageLoadFailed = true;
             _isLoaded = true;
           });
+          _bumpSettingsVersion();
         }
       }
     }
@@ -1343,6 +1497,10 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                 canPop: false,
                 onPopInvokedWithResult: (didPop, result) {
                   if (didPop) return;
+                  if (_isSearching) {
+                    _closeSearch();
+                    return;
+                  }
                   final now = DateTime.now();
                   if (_lastBackPressedAt != null &&
                       now.difference(_lastBackPressedAt!) <
@@ -1362,355 +1520,395 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                   );
                 },
                 child: Scaffold(
-                resizeToAvoidBottomInset: false,
-                appBar: AppBar(
-                  title: Text(
-                    const [
-                      '일정',
-                      '할 일',
-                      '상황 · 체크리스트',
-                      '설정',
-                    ][_currentIndex],
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
-                    ),
-                  ),
-                  centerTitle: false,
-                  bottom: PreferredSize(
-                    preferredSize: const Size.fromHeight(1),
-                    child: Divider(
-                      height: 1,
-                      thickness: 1,
-                      color: innerContext.bygoPalette.hairline,
-                    ),
-                  ),
-                  actions: [
-                    if (_currentIndex == 0)
-                      ValueListenableBuilder<bool>(
-                        valueListenable: SettingsScreen.googleCalendarSyncNotifier,
-                        builder: (ctx, calSynced, _) {
-                          if (!calSynced) return const SizedBox.shrink();
-                          return IconButton(
-                            tooltip: 'Google 캘린더 동기화',
-                            onPressed: _isSyncingCalendar
-                                ? null
-                                : () => _syncGoogleCalendar(silent: false),
-                            icon: _isSyncingCalendar
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.sync),
-                          );
-                        },
+                  resizeToAvoidBottomInset: false,
+                  appBar: AppBar(
+                    leading: _isSearching
+                        ? IconButton(
+                            key: const ValueKey('appbar_search_back_button'),
+                            tooltip: '검색 닫기',
+                            icon: const Icon(Icons.arrow_back),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              _closeSearch();
+                            },
+                          )
+                        : null,
+                    title: _isSearching
+                        ? TextField(
+                            key: const ValueKey('appbar_search_field'),
+                            controller: _searchController,
+                            autofocus: true,
+                            textInputAction: TextInputAction.search,
+                            decoration: InputDecoration(
+                              hintText: _searchHintForTab(_currentIndex),
+                              border: InputBorder.none,
+                              isDense: true,
+                              hintStyle: TextStyle(
+                                color: innerContext.bygoPalette.inkMuted,
+                                fontSize: 15,
+                              ),
+                            ),
+                            style: TextStyle(
+                              color: innerContext.bygoPalette.inkPrimary,
+                              fontSize: 15,
+                            ),
+                            onChanged: (val) =>
+                                setState(() => _searchQuery = val),
+                          )
+                        : Text(
+                            const [
+                              '캘린더',
+                              '할 일',
+                              '상황 · 체크리스트',
+                            ][_currentIndex],
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                    centerTitle: false,
+                    bottom: PreferredSize(
+                      preferredSize: const Size.fromHeight(1),
+                      child: Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: innerContext.bygoPalette.hairline,
                       ),
-                    if (_currentIndex == 1)
-                      ValueListenableBuilder<bool>(
-                        valueListenable: SettingsScreen.googleTasksSyncNotifier,
-                        builder: (ctx, tasksSynced, _) {
-                          if (!tasksSynced) return const SizedBox.shrink();
-                          return IconButton(
-                            tooltip: 'Google 태스크 동기화',
-                            onPressed: _isSyncingTasks
-                                ? null
-                                : () => _syncGoogleTasks(silent: false),
-                            icon: _isSyncingTasks
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.sync),
-                          );
-                        },
-                      ),
-                  ],
-                ),
-                body: Column(
-                  children: [
-                    if (_storageLoadFailed)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
+                    ),
+                    actions: _isSearching
+                        ? [
+                            if (_searchQuery.isNotEmpty)
+                              IconButton(
+                                key: const ValueKey('appbar_search_clear_button'),
+                                tooltip: '검색어 지우기',
+                                icon: const Icon(Icons.close),
+                                onPressed: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _searchQuery = '';
+                                    _searchController.clear();
+                                  });
+                                },
+                              ),
+                          ]
+                        : [
+                            if (_currentIndex == 0)
+                              ValueListenableBuilder<bool>(
+                                valueListenable:
+                                    SettingsScreen.googleCalendarSyncNotifier,
+                                builder: (ctx, calSynced, _) {
+                                  if (!calSynced) return const SizedBox.shrink();
+                                  return IconButton(
+                                    key: const ValueKey(
+                                      'appbar_sync_calendar_button',
+                                    ),
+                                    tooltip: 'Google 캘린더 동기화',
+                                    onPressed: _isSyncingCalendar
+                                        ? null
+                                        : () =>
+                                            _syncGoogleCalendar(silent: false),
+                                    icon: _isSyncingCalendar
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.sync),
+                                  );
+                                },
+                              ),
+                            if (_currentIndex == 1)
+                              ValueListenableBuilder<bool>(
+                                valueListenable:
+                                    SettingsScreen.googleTasksSyncNotifier,
+                                builder: (ctx, tasksSynced, _) {
+                                  if (!tasksSynced) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return IconButton(
+                                    key: const ValueKey(
+                                      'appbar_sync_tasks_button',
+                                    ),
+                                    tooltip: 'Google 태스크 동기화',
+                                    onPressed: _isSyncingTasks
+                                        ? null
+                                        : () => _syncGoogleTasks(silent: false),
+                                    icon: _isSyncingTasks
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.sync),
+                                  );
+                                },
+                              ),
+                            IconButton(
+                              key: const ValueKey('appbar_search_button'),
+                              tooltip: '검색',
+                              icon: const Icon(Icons.search),
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _isSearching = true);
+                              },
+                            ),
+                            IconButton(
+                              key: const ValueKey('appbar_settings_button'),
+                              tooltip: '설정',
+                              icon: const Icon(Icons.settings_outlined),
+                              onPressed: () => _openSettingsPage(innerContext),
+                            ),
+                          ],
+                  ),
+                  body: Column(
+                    children: [
+                      if (_storageLoadFailed)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          color:
+                              Theme.of(innerContext).colorScheme.errorContainer,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: Theme.of(innerContext)
+                                    .colorScheme
+                                    .onErrorContainer,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '저장 데이터를 불러오지 못했습니다.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: Theme.of(innerContext)
+                                        .colorScheme
+                                        .onErrorContainer,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    _loadInitialData(isStartup: false),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                child: const Text('다시 불러오기'),
+                              ),
+                            ],
+                          ),
                         ),
-                        color: Theme.of(innerContext).colorScheme.errorContainer,
-                        child: Row(
+                      if (_showHomeWidgetPanel)
+                        _buildHomeScreenWidgetCard(
+                          _getActivePrepGroups(DateTime.now()),
+                        ),
+                      Expanded(
+                        child: PageView(
+                          controller: _pageController,
+                          onPageChanged: (idx) {
+                            if (_programmaticTargetPage != null &&
+                                idx != _programmaticTargetPage) {
+                              return;
+                            }
+                            if (_currentIndex != idx ||
+                                _isSearching ||
+                                _searchQuery.isNotEmpty) {
+                              setState(() {
+                                _currentIndex = idx;
+                                _clearSearchFields();
+                              });
+                            }
+                            if (idx == 1 || idx == 2) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _evaluateScheduleLifecycle();
+                              });
+                            }
+                          },
                           children: [
-                            Icon(
-                              Icons.warning_amber_rounded,
-                              size: 18,
-                              color: Theme.of(innerContext)
-                                  .colorScheme
-                                  .onErrorContainer,
+                            // 0: 캘린더 탭
+                            CalendarScreen(
+                              schedules: _schedules,
+                              situations: _situations,
+                              todos: _todos,
+                              showTips: _showTips,
+                              showHolidays: _showKoreanHolidays,
+                              searchQuery: (_isSearching && _currentIndex == 0)
+                                  ? _searchQuery
+                                  : '',
+                              onCloseSearch: _closeSearch,
+                              onDismissTips: _dismissTips,
+                              onSyncGoogleCalendar: () =>
+                                  _syncGoogleCalendar(silent: false),
+                              onScheduleSavedOrUpdated:
+                                  _handleScheduleSavedOrUpdated,
+                              onSchedulesChanged: (updated) {
+                                setState(() => _schedules = List.from(updated));
+                                _storage.saveSchedules(_schedules);
+                                _evaluateScheduleLifecycle();
+                                final sitMap = {
+                                  for (var s in _situations) s.name: s
+                                };
+                                NotificationService.instance
+                                    .syncScheduleNotifications(
+                                  _schedules,
+                                  situations: sitMap,
+                                );
+                                if (_isGoogleCalendarSynced) {
+                                  _scheduleCalendarAutoSync();
+                                }
+                              },
+                              onSituationsChanged: (updated) {
+                                setState(
+                                    () => _situations = List.from(updated));
+                                _storage.saveSituations(_situations);
+                                _evaluateScheduleLifecycle();
+                              },
+                              onTodosChanged: (updated) {
+                                setState(() => _todos = List.from(updated));
+                                _storage.saveTodos(_todos);
+                                NotificationService.instance
+                                    .syncTodoNotifications(_todos);
+                                if (_isGoogleTasksSynced) {
+                                  _scheduleTasksAutoSync();
+                                }
+                              },
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '저장 데이터를 불러오지 못했습니다.',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: Theme.of(innerContext)
-                                      .colorScheme
-                                      .onErrorContainer,
-                                ),
-                              ),
+                            // 1: 할 일 탭
+                            TodoScreen(
+                              todos: _todos,
+                              refreshTasks: _refreshTasks,
+                              dailyResetTime: _dailyResetTime,
+                              showTips: _showTips,
+                              searchQuery: (_isSearching && _currentIndex == 1)
+                                  ? _searchQuery
+                                  : '',
+                              onDismissTips: _dismissTips,
+                              onSyncGoogleTasks: () =>
+                                  _syncGoogleTasks(silent: false),
+                              onTodosChanged: (updated) {
+                                setState(() => _todos = List.from(updated));
+                                _storage.saveTodos(_todos);
+                                NotificationService.instance
+                                    .syncTodoNotifications(_todos);
+                                if (_isGoogleTasksSynced) {
+                                  _scheduleTasksAutoSync();
+                                }
+                              },
+                              onRefreshTasksChanged: (updated) {
+                                setState(
+                                  () => _refreshTasks = List.from(updated),
+                                );
+                                _storage.saveRefreshTasks(_refreshTasks);
+                              },
                             ),
-                            TextButton(
-                              onPressed: () =>
-                                  _loadInitialData(isStartup: false),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                              ),
-                              child: const Text('다시 불러오기'),
+                            // 2: 상황·체크리스트 탭
+                            SituationScreen(
+                              situations: _situations,
+                              schedules: _schedules,
+                              showTips: _showTips,
+                              searchQuery: (_isSearching && _currentIndex == 2)
+                                  ? _searchQuery
+                                  : '',
+                              onDismissTips: _dismissTips,
+                              selectedSituationId: _selectedSituationId,
+                              onSelectedSituationChanged: (id) {
+                                setState(() => _selectedSituationId = id);
+                              },
+                              onSituationsChanged: (updated) {
+                                setState(
+                                    () => _situations = List.from(updated));
+                                _storage.saveSituations(_situations);
+                                _evaluateScheduleLifecycle();
+                              },
+                              onSchedulesChanged: (updated) {
+                                setState(() => _schedules = List.from(updated));
+                                _storage.saveSchedules(_schedules);
+                                _evaluateScheduleLifecycle();
+                                if (_isGoogleCalendarSynced) {
+                                  _scheduleCalendarAutoSync();
+                                }
+                              },
                             ),
                           ],
                         ),
                       ),
-                    if (_showHomeWidgetPanel)
-                      _buildHomeScreenWidgetCard(
-                        _getActivePrepGroups(DateTime.now()),
-                      ),
-                    Expanded(
-                      child: PageView(
-                        controller: _pageController,
-                        onPageChanged: (idx) {
-                          if (_programmaticTargetPage != null &&
-                              idx != _programmaticTargetPage) {
-                            return;
-                          }
-                          if (_currentIndex != idx) {
-                            setState(() => _currentIndex = idx);
-                          }
-                          if (idx == 1 || idx == 2) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              _evaluateScheduleLifecycle();
-                            });
-                          }
-                        },
-                        children: [
-                          // 0: 캘린더 탭
-                          CalendarScreen(
-                            schedules: _schedules,
-                            situations: _situations,
-                            todos: _todos,
-                            showTips: _showTips,
-                            showHolidays: _showKoreanHolidays,
-                            onSyncGoogleCalendar: () => _syncGoogleCalendar(silent: false),
-                            onScheduleSavedOrUpdated:
-                                _handleScheduleSavedOrUpdated,
-                            onSchedulesChanged: (updated) {
-                              setState(() => _schedules = List.from(updated));
-                              _storage.saveSchedules(_schedules);
-                              _evaluateScheduleLifecycle();
-                              final sitMap = {for (var s in _situations) s.name: s};
-                              NotificationService.instance.syncScheduleNotifications(_schedules, situations: sitMap);
-                              if (_isGoogleCalendarSynced) {
-                                _scheduleCalendarAutoSync();
-                              }
-                            },
-                            onSituationsChanged: (updated) {
-                              setState(() => _situations = List.from(updated));
-                              _storage.saveSituations(_situations);
-                              _evaluateScheduleLifecycle();
-                            },
-                            onTodosChanged: (updated) {
-                              setState(() => _todos = List.from(updated));
-                              _storage.saveTodos(_todos);
-                              NotificationService.instance.syncTodoNotifications(_todos);
-                              if (_isGoogleTasksSynced) {
-                                _scheduleTasksAutoSync();
-                              }
-                            },
-                          ),
-                          // 1: 할 일 탭
-                          TodoScreen(
-                            todos: _todos,
-                            refreshTasks: _refreshTasks,
-                            dailyResetTime: _dailyResetTime,
-                            showTips: _showTips,
-                            onSyncGoogleTasks: () => _syncGoogleTasks(silent: false),
-                            onTodosChanged: (updated) {
-                              setState(() => _todos = List.from(updated));
-                              _storage.saveTodos(_todos);
-                              NotificationService.instance.syncTodoNotifications(_todos);
-                              if (_isGoogleTasksSynced) {
-                                _scheduleTasksAutoSync();
-                              }
-                            },
-                            onRefreshTasksChanged: (updated) {
-                              setState(
-                                () => _refreshTasks = List.from(updated),
-                              );
-                              _storage.saveRefreshTasks(_refreshTasks);
-                            },
-                          ),
-                          // 2: 상황·체크리스트 탭
-                          SituationScreen(
-                            situations: _situations,
-                            schedules: _schedules,
-                            showTips: _showTips,
-                            selectedSituationId: _selectedSituationId,
-                            onSelectedSituationChanged: (id) {
-                              setState(() => _selectedSituationId = id);
-                            },
-                            onSituationsChanged: (updated) {
-                              setState(() => _situations = List.from(updated));
-                              _storage.saveSituations(_situations);
-                              _evaluateScheduleLifecycle();
-                            },
-                            onSchedulesChanged: (updated) {
-                              setState(() => _schedules = List.from(updated));
-                              _storage.saveSchedules(_schedules);
-                              _evaluateScheduleLifecycle();
-                              if (_isGoogleCalendarSynced) {
-                                _scheduleCalendarAutoSync();
-                              }
-                            },
-                          ),
-                          // 3: 설정 탭
-                          SettingsScreen(
-                            themeMode: _themeMode,
-                            seedColorValue: _seedColorValue,
-                            schedules: _schedules,
-                            situations: _situations,
-                            todos: _todos,
-                            showTips: _showTips,
-                            showKoreanHolidays: _showKoreanHolidays,
-                            autoResetOnScheduleTime: _autoResetOnScheduleTime,
-                            autoResetDaily: _autoResetDaily,
-                            dailyResetTime: _dailyResetTime,
-                            showHomeWidgetPanel: _showHomeWidgetPanel,
-                            onThemeModeChanged: (mode) {
-                              setState(() => _themeMode = mode);
-                              _storage.saveThemeMode(mode);
-                            },
-                            onSeedColorChanged: (colorVal) {
-                              setState(() => _seedColorValue = colorVal);
-                              _storage.saveSeedColor(colorVal);
-                            },
-                            onShowTipsChanged: (val) {
-                              setState(() => _showTips = val);
-                              _storage.saveShowTips(val);
-                            },
-                            onShowKoreanHolidaysChanged: (val) {
-                              setState(() => _showKoreanHolidays = val);
-                              _storage.saveShowKoreanHolidays(val);
-                            },
-                            onAutoResetChanged: (val) {
-                              setState(() => _autoResetOnScheduleTime = val);
-                              _storage.saveAutoResetOnScheduleTime(val);
-                            },
-                            onDailyResetTimeChanged: (val) {
-                              setState(() => _dailyResetTime = val);
-                              _storage.saveDailyResetTime(val);
-                            },
-                            onShowHomeWidgetPanelChanged: (val) {
-                              setState(() => _showHomeWidgetPanel = val);
-                            },
-                            onGoogleCalendarSyncChanged: (enabled) {
-                              setState(() => _isGoogleCalendarSynced = enabled);
-                              if (enabled) {
-                                _syncGoogleCalendar(silent: false);
-                              }
-                            },
-                            onGoogleTasksSyncChanged: (enabled) {
-                              setState(() => _isGoogleTasksSynced = enabled);
-                              if (enabled) {
-                                _syncGoogleTasks(silent: false);
-                              }
-                            },
-                            onExportBackup: () => _storage.exportBackupJson(),
-                            onImportBackup: ([rawJson]) async {
-                              if (rawJson == null) return null;
-                              final ok =
-                                  await _storage.importBackupJson(rawJson);
-                              if (ok) {
-                                await _loadInitialData();
-                              }
-                              return ok;
-                            },
-                            onResetData: () async {
-                              await _storage.resetAllData();
-                              await _loadInitialData();
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                bottomNavigationBar: DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(
-                        color: innerContext.bygoPalette.hairline,
-                        width: 1,
-                      ),
-                    ),
-                  ),
-                  child: NavigationBar(
-                    selectedIndex: _currentIndex,
-                    onDestinationSelected: (idx) {
-                      if (idx == _currentIndex) return;
-                      HapticFeedback.selectionClick();
-                      final distance = (idx - _currentIndex).abs();
-                      setState(() => _currentIndex = idx);
-                      if (idx == 1 || idx == 2) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          _evaluateScheduleLifecycle();
-                        });
-                      }
-                      if (distance > 1) {
-                        _programmaticTargetPage = null;
-                        _pageController.jumpToPage(idx);
-                      } else {
-                        _programmaticTargetPage = idx;
-                        _pageController
-                            .animateToPage(
-                              idx,
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOutCubic,
-                            )
-                            .whenComplete(() {
-                          if (_programmaticTargetPage == idx) {
-                            _programmaticTargetPage = null;
-                          }
-                        });
-                      }
-                    },
-                    destinations: const [
-                      NavigationDestination(
-                        icon: Icon(Icons.calendar_month_outlined),
-                        selectedIcon: Icon(Icons.calendar_month),
-                        label: '캘린더',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.task_alt_outlined),
-                        selectedIcon: Icon(Icons.task_alt),
-                        label: '할 일',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.checklist_rtl_outlined),
-                        selectedIcon: Icon(Icons.checklist_rtl),
-                        label: '상황',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.settings_outlined),
-                        selectedIcon: Icon(Icons.settings),
-                        label: '설정',
-                      ),
                     ],
                   ),
+                  bottomNavigationBar: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(
+                          color: innerContext.bygoPalette.hairline,
+                          width: 1,
+                        ),
+                      ),
+                    ),
+                    child: NavigationBar(
+                      selectedIndex: _currentIndex,
+                      onDestinationSelected: (idx) {
+                        if (idx == _currentIndex) return;
+                        HapticFeedback.selectionClick();
+                        final distance = (idx - _currentIndex).abs();
+                        setState(() {
+                          _currentIndex = idx;
+                          _clearSearchFields();
+                        });
+                        if (idx == 1 || idx == 2) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _evaluateScheduleLifecycle();
+                          });
+                        }
+                        if (distance > 1) {
+                          _programmaticTargetPage = null;
+                          _pageController.jumpToPage(idx);
+                        } else {
+                          _programmaticTargetPage = idx;
+                          _pageController
+                              .animateToPage(
+                                idx,
+                                duration: const Duration(milliseconds: 180),
+                                curve: Curves.easeOutCubic,
+                              )
+                              .whenComplete(() {
+                            if (_programmaticTargetPage == idx) {
+                              _programmaticTargetPage = null;
+                            }
+                          });
+                        }
+                      },
+                      destinations: const [
+                        NavigationDestination(
+                          icon: Icon(Icons.calendar_month_outlined),
+                          selectedIcon: Icon(Icons.calendar_month),
+                          label: '캘린더',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.task_alt_outlined),
+                          selectedIcon: Icon(Icons.task_alt),
+                          label: '할 일',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.checklist_rtl_outlined),
+                          selectedIcon: Icon(Icons.checklist_rtl),
+                          label: '상황',
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
               ),
             ),
     );

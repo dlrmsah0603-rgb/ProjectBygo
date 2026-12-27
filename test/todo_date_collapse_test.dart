@@ -142,7 +142,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('지연 D+1'), findsOneWidget);
-    expect(find.text('오늘'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('todo_date_header_ongoing_${_keyOf(today)}')),
+        matching: find.text('오늘'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('내일'), findsOneWidget);
 
     // Expand completed section: no semantic badge for past due completed item

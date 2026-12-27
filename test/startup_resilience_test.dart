@@ -386,7 +386,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(BygoSplashScreen), findsNothing);
-      expect(find.text('일정'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('캘린더')),
+        findsOneWidget,
+      );
       expect(find.byType(NavigationBar), findsOneWidget);
     });
 
@@ -406,7 +409,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(BygoSplashScreen), findsNothing);
-      expect(find.text('일정'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('캘린더')),
+        findsOneWidget,
+      );
       expect(find.byType(NavigationBar), findsOneWidget);
 
       await tester.pumpWidget(
@@ -421,7 +427,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(BygoSplashScreen), findsNothing);
-      expect(find.text('일정'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('캘린더')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('exits splash on storage timeout, shows retry banner, and recovers on tap', (tester) async {
@@ -462,7 +471,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byType(BygoSplashScreen), findsNothing);
-      expect(find.text('일정'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('캘린더')),
+        findsOneWidget,
+      );
       expect(find.text('다시 불러오기'), findsOneWidget);
 
       hangStorage = false;

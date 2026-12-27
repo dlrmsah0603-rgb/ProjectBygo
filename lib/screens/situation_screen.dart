@@ -3,11 +3,14 @@ import 'package:flutter/services.dart';
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bygo_tip_banner.dart';
 
 class SituationScreen extends StatefulWidget {
   final List<Situation> situations;
   final List<Schedule> schedules;
   final bool showTips;
+  final String searchQuery;
+  final VoidCallback? onDismissTips;
   final String? selectedSituationId;
   final ValueChanged<String?>? onSelectedSituationChanged;
   final ValueChanged<String?>? onSelectSituation;
@@ -20,6 +23,8 @@ class SituationScreen extends StatefulWidget {
     required this.situations,
     this.schedules = const [],
     this.showTips = true,
+    this.searchQuery = '',
+    this.onDismissTips,
     this.selectedSituationId,
     this.onSelectedSituationChanged,
     this.onSelectSituation,
@@ -738,7 +743,11 @@ class _SituationScreenState extends State<SituationScreen>
     );
   }
 
-  Widget _buildSituationButtons() {
+  Widget _buildSituationButtons({
+    required List<Situation> visibleSituations,
+    required bool isSearching,
+    String? effectiveSelectedId,
+  }) {
     final allSelected =
         widget.situations.isNotEmpty &&
         _multiSelectedIds.length == widget.situations.length;
@@ -753,19 +762,21 @@ class _SituationScreenState extends State<SituationScreen>
             children: [
               Expanded(
                 child: Text(
-                  _isMultiSelectMode
-                      ? '${_multiSelectedIds.length}개 선택됨 · 드래그하여 순서 변경'
-                      : '외출 상황 선택 (꾹 눌러 순서 변경·다중 삭제)',
+                  isSearching
+                      ? '검색 결과 (${visibleSituations.length})'
+                      : _isMultiSelectMode
+                          ? '${_multiSelectedIds.length}개 선택됨 · 드래그하여 순서 변경'
+                          : '외출 상황 선택 (꾹 눌러 순서 변경·다중 삭제)',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
-                    color: _isMultiSelectMode
+                    color: _isMultiSelectMode && !isSearching
                         ? Theme.of(context).colorScheme.primary
                         : Colors.grey,
                   ),
                 ),
               ),
-              if (_isMultiSelectMode) ...[
+              if (_isMultiSelectMode && !isSearching) ...[
                 TextButton(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -798,9 +809,24 @@ class _SituationScreenState extends State<SituationScreen>
           Wrap(
             spacing: 10,
             runSpacing: 10,
-            children: widget.situations.map((situation) {
-              final isSelected = situation.id == _effectiveSelectedId;
+            children: visibleSituations.map((situation) {
+              final isSelected = situation.id == effectiveSelectedId;
               final isMultiSelected = _multiSelectedIds.contains(situation.id);
+
+              if (isSearching) {
+                return GestureDetector(
+                  key: ValueKey('search_${situation.id}'),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _updateSelectedSituationId(situation.id);
+                  },
+                  child: _buildSituationChipContent(
+                    situation,
+                    isSelected: isSelected,
+                    isMultiSelected: false,
+                  ),
+                );
+              }
 
               return DragTarget<String>(
                 key: ValueKey(situation.id),
@@ -898,13 +924,165 @@ class _SituationScreenState extends State<SituationScreen>
     );
   }
 
-  Widget _buildSelectedSituationChecklist(Situation situation) {
+  Widget _buildChecklistItemRow({
+    required Situation situation,
+    required ChecklistItem item,
+    required int index,
+    required bool showDivider,
+    required bool showDragHandle,
+    required Color activeColor,
+    required BygoPalette palette,
+  }) {
+    return Column(
+      key: ValueKey('${situation.id}_${item.id}'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Dismissible(
+          key: ValueKey('dismiss_${situation.id}_${item.id}'),
+          direction: DismissDirection.horizontal,
+          background: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.centerLeft,
+            decoration: BoxDecoration(
+              color: palette.todoAccent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  item.isChecked ? Icons.remove_done : Icons.check_circle,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  item.isChecked ? '체크 해제' : '챙김 완료!',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          secondaryBackground: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.centerRight,
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withValues(alpha: 0.9),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Text(
+                  '삭제',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                SizedBox(width: 8),
+                Icon(
+                  Icons.delete_outline,
+                  color: Colors.white,
+                ),
+              ],
+            ),
+          ),
+          confirmDismiss: (direction) async {
+            if (direction == DismissDirection.startToEnd) {
+              _toggleSingleItem(situation, item);
+              return false;
+            }
+            return true;
+          },
+          onDismissed: (_) {
+            final realIndex =
+                situation.items.indexWhere((e) => e.id == item.id);
+            if (realIndex != -1) {
+              _deleteChecklistItem(situation, realIndex);
+            }
+          },
+          child: ListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            leading: Checkbox(
+              shape: const CircleBorder(),
+              value: item.isChecked,
+              activeColor: activeColor,
+              side: BorderSide(color: palette.inkMuted, width: 1.6),
+              onChanged: (_) => _toggleSingleItem(situation, item),
+            ),
+            title: Text(
+              item.name,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: item.isChecked ? FontWeight.w400 : FontWeight.w500,
+                decoration: item.isChecked ? TextDecoration.lineThrough : null,
+                color: item.isChecked ? palette.inkMuted : palette.inkPrimary,
+              ),
+            ),
+            onTap: () => _toggleSingleItem(situation, item),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    size: 17,
+                    color: palette.inkMuted,
+                  ),
+                  tooltip: '항목 수정',
+                  onPressed: () => _showItemDialog(
+                    situation,
+                    existing: item,
+                  ),
+                ),
+                if (showDragHandle)
+                  ReorderableDragStartListener(
+                    index: index,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Icon(
+                        Icons.drag_handle,
+                        color: palette.inkMuted.withValues(alpha: 0.6),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (showDivider)
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: palette.subtleHairline,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSelectedSituationChecklist(
+    Situation situation, {
+    String searchQuery = '',
+  }) {
     final palette = context.bygoPalette;
     final total = situation.items.length;
     final checked = situation.checkedCount;
     final progress = situation.progress;
     final isComplete = situation.isAllChecked;
     final activeColor = isComplete ? palette.todoAccent : situation.color;
+    final isSearching = searchQuery.isNotEmpty;
+    final matchesSitName = situation.name.toLowerCase().contains(searchQuery);
+    final visibleItems = (!isSearching || matchesSitName)
+        ? situation.items
+        : situation.items
+            .where((item) => item.name.toLowerCase().contains(searchQuery))
+            .toList();
 
     return Expanded(
       child: SingleChildScrollView(
@@ -918,6 +1096,7 @@ class _SituationScreenState extends State<SituationScreen>
               decoration: BoxDecoration(
                 color: palette.cardSurface,
                 borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: palette.hairline, width: 1),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1060,158 +1239,71 @@ class _SituationScreenState extends State<SituationScreen>
               ),
             ),
             const SizedBox(height: 10),
-            if (situation.items.isNotEmpty)
-              ReorderableListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                buildDefaultDragHandles: false,
-                itemCount: situation.items.length,
-                onReorderStart: (_) => HapticFeedback.selectionClick(),
-                onReorderItem: (oldIndex, newIndex) {
-                  HapticFeedback.mediumImpact();
-                  if (newIndex > oldIndex) newIndex -= 1;
-                  final moved = situation.items.removeAt(oldIndex);
-                  situation.items.insert(newIndex, moved);
-                  _notifyParent();
-                },
-                itemBuilder: (context, iIndex) {
-                  final item = situation.items[iIndex];
-                  return Column(
-                    key: ValueKey('${situation.id}_${item.id}'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Dismissible(
-                        key: ValueKey('dismiss_${situation.id}_${item.id}'),
-                        direction: DismissDirection.horizontal,
-                        background: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 2),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          alignment: Alignment.centerLeft,
-                          decoration: BoxDecoration(
-                            color: palette.todoAccent,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                item.isChecked
-                                    ? Icons.remove_done
-                                    : Icons.check_circle,
-                                color: Colors.white,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                item.isChecked ? '체크 해제' : '챙김 완료!',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        secondaryBackground: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 2),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          alignment: Alignment.centerRight,
-                          decoration: BoxDecoration(
-                            color: Colors.redAccent.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text(
-                                '삭제',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              SizedBox(width: 8),
-                              Icon(
-                                Icons.delete_outline,
-                                color: Colors.white,
-                              ),
-                            ],
-                          ),
-                        ),
-                        confirmDismiss: (direction) async {
-                          if (direction == DismissDirection.startToEnd) {
-                            _toggleSingleItem(situation, item);
-                            return false;
-                          }
-                          return true;
-                        },
-                        onDismissed: (_) {
-                          _deleteChecklistItem(situation, iIndex);
-                        },
-                        child: ListTile(
-                          dense: true,
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 4),
-                          leading: Checkbox(
-                            value: item.isChecked,
-                            activeColor: activeColor,
-                            onChanged: (_) =>
-                                _toggleSingleItem(situation, item),
-                          ),
-                          title: Text(
-                            item.name,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: item.isChecked
-                                  ? FontWeight.w400
-                                  : FontWeight.w500,
-                              decoration: item.isChecked
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                              color: item.isChecked
-                                  ? palette.inkMuted
-                                  : palette.inkPrimary,
-                            ),
-                          ),
-                          onTap: () => _toggleSingleItem(situation, item),
-                          trailing: Row(
+            if (visibleItems.isNotEmpty)
+              Container(
+                key: ValueKey('situation_checklist_card_${situation.id}'),
+                decoration: BoxDecoration(
+                  color: palette.cardSurface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: palette.hairline, width: 1),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(13),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: isSearching
+                        ? Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              IconButton(
-                                icon: Icon(
-                                  Icons.edit_outlined,
-                                  size: 17,
-                                  color: palette.inkMuted,
+                              for (int i = 0; i < visibleItems.length; i++)
+                                _buildChecklistItemRow(
+                                  situation: situation,
+                                  item: visibleItems[i],
+                                  index: i,
+                                  showDivider: i < visibleItems.length - 1,
+                                  showDragHandle: false,
+                                  activeColor: activeColor,
+                                  palette: palette,
                                 ),
-                                tooltip: '항목 수정',
-                                onPressed: () => _showItemDialog(
-                                  situation,
-                                  existing: item,
-                                ),
-                              ),
-                              ReorderableDragStartListener(
-                                index: iIndex,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(8.0),
-                                  child: Icon(
-                                    Icons.drag_handle,
-                                    color: palette.inkMuted.withValues(
-                                      alpha: 0.6,
-                                    ),
-                                  ),
-                                ),
-                              ),
                             ],
+                          )
+                        : ReorderableListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            buildDefaultDragHandles: false,
+                            itemCount: visibleItems.length,
+                            onReorderStart: (_) =>
+                                HapticFeedback.selectionClick(),
+                            onReorderItem: (oldIndex, newIndex) {
+                              HapticFeedback.mediumImpact();
+                              if (newIndex > oldIndex) newIndex -= 1;
+                              final moved = situation.items.removeAt(oldIndex);
+                              situation.items.insert(newIndex, moved);
+                              _notifyParent();
+                            },
+                            itemBuilder: (context, iIndex) {
+                              final item = visibleItems[iIndex];
+                              return _buildChecklistItemRow(
+                                situation: situation,
+                                item: item,
+                                index: iIndex,
+                                showDivider: iIndex < visibleItems.length - 1,
+                                showDragHandle: true,
+                                activeColor: activeColor,
+                                palette: palette,
+                              );
+                            },
                           ),
-                        ),
-                      ),
-                      Divider(height: 1, color: palette.subtleHairline),
-                    ],
-                  );
-                },
+                  ),
+                ),
               ),
             const SizedBox(height: 10),
             Material(
               color: palette.cardSurface,
-              borderRadius: BorderRadius.circular(12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: palette.hairline, width: 1),
+              ),
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => _showItemDialog(situation),
@@ -1246,31 +1338,38 @@ class _SituationScreenState extends State<SituationScreen>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final selectedSituation = _selectedSituation;
+    final palette = context.bygoPalette;
+    final query = widget.searchQuery.trim().toLowerCase();
+    final isSearching = query.isNotEmpty;
+    final matchedSituations = isSearching
+        ? widget.situations
+            .where(
+              (s) =>
+                  s.name.toLowerCase().contains(query) ||
+                  s.items.any((item) => item.name.toLowerCase().contains(query)),
+            )
+            .toList()
+        : widget.situations;
+
+    Situation? selectedSituation = _selectedSituation;
+    if (isSearching) {
+      if (selectedSituation == null ||
+          !matchedSituations.any((s) => s.id == selectedSituation!.id)) {
+        selectedSituation =
+            matchedSituations.isNotEmpty ? matchedSituations.first : null;
+      }
+    }
 
     return Scaffold(
       body: Column(
         children: [
-          if (widget.showTips)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: Theme.of(context)
-                  .colorScheme
-                  .surfaceContainerHighest
-                  .withValues(alpha: 0.5),
-              child: const Row(
-                children: [
-                  Icon(Icons.touch_app_outlined, size: 16),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '팁: 상황 버튼을 꾹 누르면 순서 변경 및 다중 삭제가 가능하며, 항목을 좌우로 밀어 체크·삭제할 수 있습니다.',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ),
-                ],
-              ),
+          if (widget.showTips && !isSearching)
+            BygoTipBanner(
+              icon: Icons.touch_app_outlined,
+              text: '팁: 상황 버튼을 꾹 누르면 순서 변경 및 다중 삭제가 가능하며, 항목을 좌우로 밀어 체크·삭제할 수 있습니다.',
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              closeButtonKey: const ValueKey('situation_tip_close_button'),
+              onDismiss: widget.onDismissTips,
             ),
           if (widget.situations.isEmpty)
             Expanded(
@@ -1295,9 +1394,33 @@ class _SituationScreenState extends State<SituationScreen>
                 ),
               ),
             )
+          else if (isSearching && matchedSituations.isEmpty)
+            Expanded(
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.search_off_outlined,
+                      size: 36,
+                      color: palette.inkMuted,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '검색 결과가 없습니다.',
+                      style: TextStyle(color: palette.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+            )
           else ...[
-            _buildSituationButtons(),
-            const Divider(height: 1),
+            _buildSituationButtons(
+              visibleSituations: matchedSituations,
+              isSearching: isSearching,
+              effectiveSelectedId: selectedSituation?.id,
+            ),
+            Divider(height: 1, color: palette.hairline),
             if (selectedSituation == null)
               Expanded(
                 child: Center(
@@ -1323,12 +1446,16 @@ class _SituationScreenState extends State<SituationScreen>
                 ),
               )
             else
-              _buildSelectedSituationChecklist(selectedSituation),
+              _buildSelectedSituationChecklist(
+                selectedSituation,
+                searchQuery: query,
+              ),
           ],
         ],
       ),
-      floatingActionButton: _isMultiSelectMode
+      floatingActionButton: _isMultiSelectMode && !isSearching
           ? FloatingActionButton.extended(
+              heroTag: 'situation_delete_fab',
               backgroundColor: Colors.redAccent,
               foregroundColor: Colors.white,
               onPressed: _deleteSelectedSituations,
@@ -1340,6 +1467,7 @@ class _SituationScreenState extends State<SituationScreen>
               ),
             )
           : FloatingActionButton(
+              heroTag: 'situation_fab',
               tooltip: '새 상황 추가',
               shape: const CircleBorder(),
               onPressed: () => _showSituationDialog(),

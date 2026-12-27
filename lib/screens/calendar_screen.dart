@@ -4,12 +4,11 @@ import 'package:table_calendar/table_calendar.dart';
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../models/todo_model.dart';
-import '../services/google_sync_service.dart';
 import '../services/korean_holiday_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/calendar_week_layout.dart';
-import 'settings_screen.dart';
+import '../widgets/bygo_tip_banner.dart';
 
 enum _CalendarHeightStage { twoWeeks, month, expanded }
 
@@ -21,6 +20,9 @@ class CalendarScreen extends StatefulWidget {
   final bool showTips;
   final bool showHolidays;
   final DateTime? initialFocusedDay;
+  final String searchQuery;
+  final VoidCallback? onCloseSearch;
+  final VoidCallback? onDismissTips;
   final bool? isGoogleCalendarSynced;
   final bool isSyncingCalendar;
   final VoidCallback? onSyncGoogleCalendar;
@@ -39,6 +41,9 @@ class CalendarScreen extends StatefulWidget {
     this.showTips = true,
     this.showHolidays = true,
     this.initialFocusedDay,
+    this.searchQuery = '',
+    this.onCloseSearch,
+    this.onDismissTips,
     this.isGoogleCalendarSynced,
     this.isSyncingCalendar = false,
     this.onSyncGoogleCalendar,
@@ -77,11 +82,6 @@ class _CalendarScreenState extends State<CalendarScreen>
   @override
   bool get wantKeepAlive => true;
 
-  bool _isSearching = false;
-  String _searchQuery = '';
-  final TextEditingController _searchController = TextEditingController();
-  bool _localSyncing = false;
-
   List<Schedule> get _activeSchedules =>
       widget.schedules.where((s) => !s.isDeleted).toList();
 
@@ -98,7 +98,6 @@ class _CalendarScreenState extends State<CalendarScreen>
       _focusedDay = normalized;
       _selectedDay = normalized;
     }
-    SettingsScreen.ensureSyncPrefsLoaded();
     _restoreCalendarViewState();
   }
 
@@ -121,12 +120,6 @@ class _CalendarScreenState extends State<CalendarScreen>
         ..addAll(savedTags);
       _showTodosInCalendar = savedShowTodos;
     });
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
   }
 
   List<String> _allTagsFrom(List<Schedule> activeSchedules) {
@@ -225,7 +218,7 @@ class _CalendarScreenState extends State<CalendarScreen>
   }
 
   List<Schedule> get _searchedSchedules {
-    final q = _searchQuery.trim().toLowerCase();
+    final q = widget.searchQuery.trim().toLowerCase();
     if (q.isEmpty) return [];
     return _activeSchedules.where((sc) {
       final matchTitle = sc.title.toLowerCase().contains(q);
@@ -240,49 +233,6 @@ class _CalendarScreenState extends State<CalendarScreen>
   void _notifySchedules() {
     setState(() {});
     widget.onSchedulesChanged(widget.schedules);
-  }
-
-  Future<void> _triggerCalendarSync() async {
-    if (widget.onSyncGoogleCalendar != null) {
-      widget.onSyncGoogleCalendar!();
-      return;
-    }
-    if (_localSyncing) return;
-    HapticFeedback.selectionClick();
-    setState(() => _localSyncing = true);
-
-    try {
-      final result = await GoogleSyncService.instance.syncSchedules(
-        localSchedules: widget.schedules,
-        situations: widget.situations,
-      );
-      if (!mounted) return;
-      setState(() {
-        widget.schedules
-          ..clear()
-          ..addAll(result.items);
-        _localSyncing = false;
-      });
-      widget.onSchedulesChanged(widget.schedules);
-      ScaffoldMessenger.of(context).clearSnackBars();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.message),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _localSyncing = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            GoogleSyncService.formatSyncError(e, featureName: '구글 캘린더'),
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
   }
 
   List<Schedule> _cloneSchedulesSnapshot() {
@@ -455,12 +405,30 @@ class _CalendarScreenState extends State<CalendarScreen>
         existing?.repeatEndDate ?? startDate.add(const Duration(days: 30));
 
     final tagPool = <String>{..._allTagsFrom(_activeSchedules), ...selectedTags};
+    bool showAdvancedOptions = existing != null &&
+        (selectedTags.isNotEmpty ||
+            prepMinutesBefore != null ||
+            repeatType != ScheduleRepeatType.none);
 
     showDialog<void>(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
+            final palette = ctx.bygoPalette;
+            final summaryParts = <String>[
+              if (selectedTags.isNotEmpty)
+                selectedTags.map((t) => '#$t').join(' '),
+              if (selectedTime != null && prepMinutesBefore != null)
+                prepMinutesBefore! >= 60
+                    ? '${prepMinutesBefore! ~/ 60}시간 전'
+                    : '${prepMinutesBefore!}분 전',
+              if (repeatType != ScheduleRepeatType.none) repeatType.unitLabel,
+            ];
+            final advancedSummary = summaryParts.isEmpty
+                ? '태그 · 준비시간 · 반복'
+                : summaryParts.join(' · ');
+
             return AlertDialog(
               title: Text(
                 existing == null
@@ -752,53 +720,135 @@ class _CalendarScreenState extends State<CalendarScreen>
                       ],
                       const SizedBox(height: 14),
 
-                      // 4. 다중 태그 선택 및 직접 추가
-                      const Text(
-                        '태그',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
+                      Material(
+                        color: palette.subtleSurface,
+                        borderRadius: BorderRadius.circular(10),
+                        child: InkWell(
+                          key: const ValueKey(
+                            'schedule_advanced_options_toggle',
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setDialogState(
+                              () => showAdvancedOptions = !showAdvancedOptions,
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.tune,
+                                  size: 16,
+                                  color: palette.inkSecondary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '상세 옵션',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: palette.inkPrimary,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    advancedSummary,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: palette.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  showAdvancedOptions
+                                      ? Icons.keyboard_arrow_up
+                                      : Icons.keyboard_arrow_down,
+                                  size: 18,
+                                  color: palette.inkMuted,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      if (tagPool.isNotEmpty) ...[
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: tagPool.map((t) {
-                            final isSelected = selectedTags.contains(t);
-                            return FilterChip(
-                              label: Text('#$t'),
-                              selected: isSelected,
-                              onSelected: (sel) {
-                                HapticFeedback.selectionClick();
-                                setDialogState(() {
-                                  if (sel) {
-                                    selectedTags.add(t);
-                                  } else {
-                                    selectedTags.remove(t);
-                                  }
-                                });
-                              },
-                            );
-                          }).toList(),
+
+                      if (showAdvancedOptions) ...[
+                        const SizedBox(height: 14),
+                        // 4. 다중 태그 선택 및 직접 추가
+                        const Text(
+                          '태그',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                      ],
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: tagInputController,
-                              decoration: const InputDecoration(
-                                hintText: '새 태그 입력',
-                                prefixText: '#',
-                                isDense: true,
-                                border: OutlineInputBorder(),
+                        const SizedBox(height: 6),
+                        if (tagPool.isNotEmpty) ...[
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: tagPool.map((t) {
+                              final isSelected = selectedTags.contains(t);
+                              return FilterChip(
+                                label: Text('#$t'),
+                                selected: isSelected,
+                                onSelected: (sel) {
+                                  HapticFeedback.selectionClick();
+                                  setDialogState(() {
+                                    if (sel) {
+                                      selectedTags.add(t);
+                                    } else {
+                                      selectedTags.remove(t);
+                                    }
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: tagInputController,
+                                decoration: const InputDecoration(
+                                  hintText: '새 태그 입력',
+                                  prefixText: '#',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                                onSubmitted: (val) {
+                                  final clean =
+                                      val.trim().replaceAll('#', '');
+                                  if (clean.isNotEmpty) {
+                                    setDialogState(() {
+                                      tagPool.add(clean);
+                                      if (!selectedTags.contains(clean)) {
+                                        selectedTags.add(clean);
+                                      }
+                                      tagInputController.clear();
+                                    });
+                                  }
+                                },
                               ),
-                              onSubmitted: (val) {
-                                final clean =
-                                    val.trim().replaceAll('#', '');
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton.tonal(
+                              onPressed: () {
+                                final clean = tagInputController.text
+                                    .trim()
+                                    .replaceAll('#', '');
                                 if (clean.isNotEmpty) {
                                   setDialogState(() {
                                     tagPool.add(clean);
@@ -809,206 +859,192 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   });
                                 }
                               },
+                              child: const Text('태그 추가'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // 5. 사전 준비시간 알림 설정 (시간 지정 일정일 때만 노출)
+                        if (selectedTime != null) ...[
+                          const Text(
+                            '준비시간',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          FilledButton.tonal(
-                            onPressed: () {
-                              final clean = tagInputController.text
-                                  .trim()
-                                  .replaceAll('#', '');
-                              if (clean.isNotEmpty) {
-                                setDialogState(() {
-                                  tagPool.add(clean);
-                                  if (!selectedTags.contains(clean)) {
-                                    selectedTags.add(clean);
-                                  }
-                                  tagInputController.clear();
-                                });
-                              }
-                            },
-                            child: const Text('태그 추가'),
+                          const SizedBox(height: 6),
+                          DropdownButtonFormField<int?>(
+                            initialValue: prepMinutesBefore,
+                            decoration: const InputDecoration(
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: null, child: Text('설정 안 함')),
+                              DropdownMenuItem(value: 10, child: Text('10분 전')),
+                              DropdownMenuItem(value: 15, child: Text('15분 전')),
+                              DropdownMenuItem(value: 30, child: Text('30분 전')),
+                              DropdownMenuItem(value: 60, child: Text('1시간 전')),
+                              DropdownMenuItem(
+                                  value: 120, child: Text('2시간 전')),
+                            ],
+                            onChanged: (val) =>
+                                setDialogState(() => prepMinutesBefore = val),
                           ),
+                          const SizedBox(height: 14),
                         ],
-                      ),
-                      const SizedBox(height: 14),
 
-                      // 5. 사전 준비시간 알림 설정 (시간 지정 일정일 때만 노출)
-                      if (selectedTime != null) ...[
+                        // 6. 반복 설정 (n일/주/개월/년 + 요일 + 종료 조건)
                         const Text(
-                          '준비시간',
+                          '반복 주기 설정',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         const SizedBox(height: 6),
-                        DropdownButtonFormField<int?>(
-                          initialValue: prepMinutesBefore,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                          ),
-                          items: const [
-                            DropdownMenuItem(value: null, child: Text('설정 안 함')),
-                            DropdownMenuItem(value: 10, child: Text('10분 전')),
-                            DropdownMenuItem(value: 15, child: Text('15분 전')),
-                            DropdownMenuItem(value: 30, child: Text('30분 전')),
-                            DropdownMenuItem(value: 60, child: Text('1시간 전')),
-                            DropdownMenuItem(value: 120, child: Text('2시간 전')),
-                          ],
-                          onChanged: (val) =>
-                              setDialogState(() => prepMinutesBefore = val),
-                        ),
-                        const SizedBox(height: 14),
-                      ],
-
-                      // 6. 반복 설정 (n일/주/개월/년 + 요일 + 종료 조건)
-                      const Text(
-                        '반복 주기 설정',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          if (repeatType != ScheduleRepeatType.none) ...[
-                            SizedBox(
-                              width: 64,
-                              child: TextField(
-                                controller: intervalController,
-                                keyboardType: TextInputType.number,
-                                textAlign: TextAlign.center,
+                        Row(
+                          children: [
+                            if (repeatType != ScheduleRepeatType.none) ...[
+                              SizedBox(
+                                width: 64,
+                                child: TextField(
+                                  controller: intervalController,
+                                  keyboardType: TextInputType.number,
+                                  textAlign: TextAlign.center,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child:
+                                  DropdownButtonFormField<ScheduleRepeatType>(
+                                initialValue: repeatType,
                                 decoration: const InputDecoration(
                                   border: OutlineInputBorder(),
-                                  isDense: true,
+                                  contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
                                 ),
+                                items: ScheduleRepeatType.values
+                                    .map(
+                                      (rt) => DropdownMenuItem(
+                                        value: rt,
+                                        child: Text(rt.unitLabel),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    setDialogState(() => repeatType = val);
+                                  }
+                                },
                               ),
                             ),
-                            const SizedBox(width: 8),
                           ],
-                          Expanded(
-                            child: DropdownButtonFormField<ScheduleRepeatType>(
-                              initialValue: repeatType,
-                              decoration: const InputDecoration(
-                                border: OutlineInputBorder(),
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                              ),
-                              items: ScheduleRepeatType.values
-                                  .map(
-                                    (rt) => DropdownMenuItem(
-                                      value: rt,
-                                      child: Text(rt.unitLabel),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (val) {
-                                if (val != null) {
-                                  setDialogState(() => repeatType = val);
-                                }
-                              },
-                            ),
+                        ),
+
+                        if (repeatType == ScheduleRepeatType.weekly) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 4,
+                            children: List.generate(7, (index) {
+                              final weekdayNum = index + 1;
+                              final isSelected =
+                                  repeatWeekdays.contains(weekdayNum);
+                              return FilterChip(
+                                label: Text(_weekdayLabels[index]),
+                                selected: isSelected,
+                                onSelected: (selected) {
+                                  HapticFeedback.selectionClick();
+                                  setDialogState(() {
+                                    if (selected) {
+                                      repeatWeekdays.add(weekdayNum);
+                                      repeatWeekdays.sort();
+                                    } else if (repeatWeekdays.length > 1) {
+                                      repeatWeekdays.remove(weekdayNum);
+                                    }
+                                  });
+                                },
+                              );
+                            }),
                           ),
                         ],
-                      ),
 
-                      if (repeatType == ScheduleRepeatType.weekly) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 4,
-                          children: List.generate(7, (index) {
-                            final weekdayNum = index + 1;
-                            final isSelected =
-                                repeatWeekdays.contains(weekdayNum);
-                            return FilterChip(
-                              label: Text(_weekdayLabels[index]),
-                              selected: isSelected,
-                              onSelected: (selected) {
-                                HapticFeedback.selectionClick();
-                                setDialogState(() {
-                                  if (selected) {
-                                    repeatWeekdays.add(weekdayNum);
-                                    repeatWeekdays.sort();
-                                  } else if (repeatWeekdays.length > 1) {
-                                    repeatWeekdays.remove(weekdayNum);
-                                  }
-                                });
-                              },
-                            );
-                          }),
-                        ),
-                      ],
-
-                      if (repeatType != ScheduleRepeatType.none) ...[
-                        const SizedBox(height: 10),
-                        DropdownButtonFormField<String>(
-                          initialValue: repeatEndMode,
-                          decoration: const InputDecoration(
-                            labelText: '반복 종료 조건',
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
+                        if (repeatType != ScheduleRepeatType.none) ...[
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            initialValue: repeatEndMode,
+                            decoration: const InputDecoration(
+                              labelText: '반복 종료 조건',
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
                             ),
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'infinite',
-                              child: Text('계속 반복'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'endDate',
-                              child: Text('종료일 지정'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'count',
-                              child: Text('반복 횟수(N회) 지정'),
-                            ),
-                          ],
-                          onChanged: (val) {
-                            if (val != null) {
-                              setDialogState(() => repeatEndMode = val);
-                            }
-                          },
-                        ),
-                        if (repeatEndMode == 'endDate') ...[
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final picked = await showDatePicker(
-                                context: ctx,
-                                initialDate: repeatEndDate,
-                                firstDate: startDate,
-                                lastDate: DateTime(2035),
-                              );
-                              if (picked != null) {
-                                setDialogState(() => repeatEndDate = picked);
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'infinite',
+                                child: Text('계속 반복'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'endDate',
+                                child: Text('종료일 지정'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'count',
+                                child: Text('반복 횟수(N회) 지정'),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              if (val != null) {
+                                setDialogState(() => repeatEndMode = val);
                               }
                             },
-                            icon: const Icon(Icons.event_busy, size: 16),
-                            label: Text(
-                              '종료일: ${repeatEndDate.year}.${repeatEndDate.month}.${repeatEndDate.day}',
-                            ),
                           ),
-                        ] else if (repeatEndMode == 'count') ...[
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: countController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '총 반복 횟수 (회)',
-                              border: OutlineInputBorder(),
-                              isDense: true,
+                          if (repeatEndMode == 'endDate') ...[
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                final picked = await showDatePicker(
+                                  context: ctx,
+                                  initialDate: repeatEndDate,
+                                  firstDate: startDate,
+                                  lastDate: DateTime(2035),
+                                );
+                                if (picked != null) {
+                                  setDialogState(() => repeatEndDate = picked);
+                                }
+                              },
+                              icon: const Icon(Icons.event_busy, size: 16),
+                              label: Text(
+                                '종료일: ${repeatEndDate.year}.${repeatEndDate.month}.${repeatEndDate.day}',
+                              ),
                             ),
-                          ),
+                          ] else if (repeatEndMode == 'count') ...[
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: countController,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: '총 반복 횟수 (회)',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ],
                         ],
                       ],
                     ],
@@ -1426,6 +1462,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   return CheckboxListTile(
                                     key: ValueKey(
                                         'sheet_${schedule.id}_${schedule.checklistDateKeyFor(targetDate)}_${item.id}'),
+                                    checkboxShape: const CircleBorder(),
                                     value: isItemChecked,
                                     activeColor: activeColor,
                                     controlAffinity:
@@ -2154,312 +2191,239 @@ class _CalendarScreenState extends State<CalendarScreen>
     final holidayBannerRed = palette.holidayRed;
     final isAllSchedulesSelected = _selectedTags.isEmpty;
 
-    return ValueListenableBuilder<bool>(
-      valueListenable: SettingsScreen.googleCalendarSyncNotifier,
-      builder: (context, notifierCalSynced, _) {
-        final showSyncButton =
-            widget.isGoogleCalendarSynced ?? notifierCalSynced;
-        final isSyncing = widget.isSyncingCalendar || _localSyncing;
+    final isSearching = widget.searchQuery.trim().isNotEmpty;
 
-        return Scaffold(
-          resizeToAvoidBottomInset: false,
-          body: LayoutBuilder(
-            builder: (context, constraints) {
-              final maxH = constraints.maxHeight;
-              final hTwo = _targetHeightForStage(
-                  _CalendarHeightStage.twoWeeks, maxH);
-              final hMon =
-                  _targetHeightForStage(_CalendarHeightStage.month, maxH);
-              final calendarHeight = _dragHeightOverride ??
-                  _targetHeightForStage(_heightStage, maxH);
-              final twoWeeksThreshold = (hTwo + hMon) / 2;
-              final effectiveCalendarFormat = _dragHeightOverride != null
-                  ? (_dragHeightOverride! < twoWeeksThreshold
-                      ? CalendarFormat.twoWeeks
-                      : CalendarFormat.month)
-                  : (_heightStage == _CalendarHeightStage.twoWeeks
-                      ? CalendarFormat.twoWeeks
-                      : CalendarFormat.month);
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxH = constraints.maxHeight;
+          final hTwo =
+              _targetHeightForStage(_CalendarHeightStage.twoWeeks, maxH);
+          final hMon =
+              _targetHeightForStage(_CalendarHeightStage.month, maxH);
+          final calendarHeight = _dragHeightOverride ??
+              _targetHeightForStage(_heightStage, maxH);
+          final twoWeeksThreshold = (hTwo + hMon) / 2;
+          final effectiveCalendarFormat = _dragHeightOverride != null
+              ? (_dragHeightOverride! < twoWeeksThreshold
+                  ? CalendarFormat.twoWeeks
+                  : CalendarFormat.month)
+              : (_heightStage == _CalendarHeightStage.twoWeeks
+                  ? CalendarFormat.twoWeeks
+                  : CalendarFormat.month);
 
-              return Column(
-                children: [
-                  // --- 상단 다중 태그·할 일 필터 바 & 검색 & 오늘 이동 & 동기화 버튼 ---
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _isSearching
-                              ? TextField(
-                                  controller: _searchController,
-                                  autofocus: true,
-                                  decoration: InputDecoration(
-                                    hintText: '일정 이름·태그·상황·시간 검색...',
-                                    prefixIcon: const Icon(Icons.search),
-                                    suffixIcon: IconButton(
-                                      icon: const Icon(Icons.close),
-                                      onPressed: () {
-                                        setState(() {
-                                          _isSearching = false;
-                                          _searchQuery = '';
-                                          _searchController.clear();
-                                        });
-                                      },
-                                    ),
-                                    isDense: true,
-                                    filled: true,
-                                    fillColor: palette.subtleSurface,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                  ),
-                                  onChanged: (val) =>
-                                      setState(() => _searchQuery = val),
-                                )
-                              : SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
-                                    children: [
-                                      FilterChip(
-                                        label: const Text('전체'),
-                                        selected: isAllSchedulesSelected,
-                                        showCheckmark: false,
-                                        side: BorderSide.none,
-                                        shape: const StadiumBorder(),
-                                        visualDensity: VisualDensity.compact,
-                                        backgroundColor: palette.subtleSurface,
-                                        selectedColor: scheme.primary,
-                                        labelStyle: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: isAllSchedulesSelected
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
-                                          color: isAllSchedulesSelected
-                                              ? scheme.onPrimary
-                                              : palette.inkSecondary,
-                                        ),
-                                        onSelected: (_) {
-                                          HapticFeedback.selectionClick();
-                                          setState(() {
-                                            _selectedTags.clear();
-                                          });
-                                          _storage.saveCalendarSelectedTags(
-                                            const [],
-                                          );
-                                        },
-                                      ),
-                                      const SizedBox(width: 6),
-                                      FilterChip(
-                                        avatar: Container(
-                                          width: 7,
-                                          height: 7,
-                                          decoration: BoxDecoration(
-                                            color: palette.todoAccent,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                        label: const Text('할 일'),
-                                        selected: _showTodosInCalendar,
-                                        showCheckmark: false,
-                                        side: BorderSide.none,
-                                        shape: const StadiumBorder(),
-                                        visualDensity: VisualDensity.compact,
-                                        backgroundColor: palette.subtleSurface,
-                                        selectedColor: palette.todoBg,
-                                        labelStyle: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: _showTodosInCalendar
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
-                                          color: _showTodosInCalendar
-                                              ? palette.todoAccent
-                                              : palette.inkSecondary,
-                                        ),
-                                        onSelected: (sel) {
-                                          HapticFeedback.selectionClick();
-                                          setState(() {
-                                            _showTodosInCalendar = sel;
-                                          });
-                                          _storage.saveCalendarShowTodos(sel);
-                                        },
-                                      ),
-                                      const SizedBox(width: 6),
-                                      ...allTags.map((tag) {
-                                        final isSelected =
-                                            _selectedTags.contains(tag);
-                                        return Padding(
-                                          padding:
-                                              const EdgeInsets.only(right: 6),
-                                          child: FilterChip(
-                                            label: Text('#$tag'),
-                                            selected: isSelected,
-                                            showCheckmark: false,
-                                            side: BorderSide.none,
-                                            shape: const StadiumBorder(),
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            backgroundColor:
-                                                palette.subtleSurface,
-                                            selectedColor: scheme.primary,
-                                            labelStyle: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: isSelected
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w500,
-                                              color: isSelected
-                                                  ? scheme.onPrimary
-                                                  : palette.inkSecondary,
-                                            ),
-                                            onSelected: (selected) {
-                                              HapticFeedback.selectionClick();
-                                              setState(() {
-                                                if (selected) {
-                                                  _selectedTags.add(tag);
-                                                } else {
-                                                  _selectedTags.remove(tag);
-                                                }
-                                              });
-                                              _storage.saveCalendarSelectedTags(
-                                                _selectedTags.toList(),
-                                              );
-                                            },
-                                          ),
-                                        );
-                                      }),
-                                    ],
-                                  ),
+          return Column(
+            children: [
+              // --- 상단 다중 태그·할 일 필터 바 & 오늘 이동 버튼 ---
+              if (!isSearching)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              FilterChip(
+                                label: const Text('전체'),
+                                selected: isAllSchedulesSelected,
+                                showCheckmark: false,
+                                side: BorderSide.none,
+                                shape: const StadiumBorder(),
+                                visualDensity: VisualDensity.compact,
+                                backgroundColor: palette.subtleSurface,
+                                selectedColor: scheme.primary,
+                                labelStyle: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isAllSchedulesSelected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: isAllSchedulesSelected
+                                      ? scheme.onPrimary
+                                      : palette.inkSecondary,
                                 ),
-                        ),
-                        if (!_isSearching)
-                          IconButton(
-                            tooltip: '일정 검색',
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              Icons.search,
-                              size: 20,
-                              color: palette.inkPrimary,
-                            ),
-                            onPressed: () {
-                              HapticFeedback.selectionClick();
-                              setState(() => _isSearching = true);
-                            },
-                          ),
-                        // 옵션 B: 구글 캘린더 연동 시 화면 상단 내부 동기화(🔄) 버튼 표시
-                        if (showSyncButton)
-                          IconButton(
-                            tooltip: 'Google 캘린더 동기화',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: isSyncing ? null : _triggerCalendarSync,
-                            icon: isSyncing
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2),
-                                  )
-                                : Icon(
-                                    Icons.sync,
-                                    size: 20,
-                                    color: scheme.primary,
-                                  ),
-                          ),
-                        if (!_isSearching) ...[
-                          const SizedBox(width: 4),
-                          Material(
-                            color: scheme.primary.withValues(
-                              alpha: Theme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? 0.18
-                                  : 0.10,
-                            ),
-                            borderRadius: BorderRadius.circular(999),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                final now = DateTime.now();
-                                setState(() {
-                                  _focusedDay = now;
-                                  _selectedDay = now;
-                                });
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                child: Text(
-                                  '오늘',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.primary,
-                                  ),
-                                ),
+                                onSelected: (_) {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _selectedTags.clear();
+                                  });
+                                  _storage.saveCalendarSelectedTags(
+                                    const [],
+                                  );
+                                },
                               ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  if (_isSearching && _searchQuery.trim().isNotEmpty)
-                    Expanded(
-                      child: _searchedSchedules.isEmpty
-                          ? const Center(child: Text('일치하는 일정이 없습니다.'))
-                          : ListView.builder(
-                              itemCount: _searchedSchedules.length,
-                              itemBuilder: (context, idx) {
-                                final sc = _searchedSchedules[idx];
-                                return ListTile(
-                                  leading: const Icon(Icons.event_note),
-                                  title: Text(sc.title),
-                                  subtitle: Text(
-                                    sc.isMultiDay
-                                        ? '${sc.rangeDisplayTextForDay(sc.date)}  ${sc.tags.map((t) => '#$t').join(' ')}'
-                                        : '${Schedule.dateKey(sc.date)} (${sc.timeDisplayText})  ${sc.tags.map((t) => '#$t').join(' ')}',
+                              const SizedBox(width: 6),
+                              FilterChip(
+                                avatar: Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: palette.todoAccent,
+                                    shape: BoxShape.circle,
                                   ),
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    setState(() {
-                                      _selectedDay = sc.date;
-                                      _focusedDay = sc.date;
-                                      _isSearching = false;
-                                      _searchQuery = '';
-                                      _searchController.clear();
-                                    });
-                                  },
+                                ),
+                                label: const Text('할 일'),
+                                selected: _showTodosInCalendar,
+                                showCheckmark: false,
+                                side: BorderSide.none,
+                                shape: const StadiumBorder(),
+                                visualDensity: VisualDensity.compact,
+                                backgroundColor: palette.subtleSurface,
+                                selectedColor: palette.todoBg,
+                                labelStyle: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: _showTodosInCalendar
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: _showTodosInCalendar
+                                      ? palette.todoAccent
+                                      : palette.inkSecondary,
+                                ),
+                                onSelected: (sel) {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _showTodosInCalendar = sel;
+                                  });
+                                  _storage.saveCalendarShowTodos(sel);
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              ...allTags.map((tag) {
+                                final isSelected = _selectedTags.contains(tag);
+                                return Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    label: Text('#$tag'),
+                                    selected: isSelected,
+                                    showCheckmark: false,
+                                    side: BorderSide.none,
+                                    shape: const StadiumBorder(),
+                                    visualDensity: VisualDensity.compact,
+                                    backgroundColor: palette.subtleSurface,
+                                    selectedColor: scheme.primary,
+                                    labelStyle: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: isSelected
+                                          ? scheme.onPrimary
+                                          : palette.inkSecondary,
+                                    ),
+                                    onSelected: (selected) {
+                                      HapticFeedback.selectionClick();
+                                      setState(() {
+                                        if (selected) {
+                                          _selectedTags.add(tag);
+                                        } else {
+                                          _selectedTags.remove(tag);
+                                        }
+                                      });
+                                      _storage.saveCalendarSelectedTags(
+                                        _selectedTags.toList(),
+                                      );
+                                    },
+                                  ),
                                 );
-                              },
-                            ),
-                    )
-                  else ...[
-                    if (widget.showTips)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 2),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.touch_app,
-                              size: 14,
-                              color: Colors.grey.shade600,
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                '팁: 날짜를 길게 누르면 일정을 바로 추가하며, 달력 하단 바를 끌어 높이를 3단계로 조절할 수 있습니다.',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.grey.shade600,
-                                ),
-                              ),
-                            ),
-                          ],
+                              }),
+                            ],
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      Material(
+                        color: scheme.primary.withValues(
+                          alpha: Theme.of(context).brightness == Brightness.dark
+                              ? 0.18
+                              : 0.10,
+                        ),
+                        borderRadius: BorderRadius.circular(999),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            final now = DateTime.now();
+                            setState(() {
+                              _focusedDay = now;
+                              _selectedDay = now;
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            child: Text(
+                              '오늘',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+              if (isSearching)
+                Expanded(
+                  child: _searchedSchedules.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.search_off_outlined,
+                                size: 36,
+                                color: palette.inkMuted,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '일치하는 일정이 없습니다.',
+                                style: TextStyle(color: palette.inkMuted),
+                              ),
+                            ],
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: _searchedSchedules.length,
+                          itemBuilder: (context, idx) {
+                            final sc = _searchedSchedules[idx];
+                            return ListTile(
+                              leading: const Icon(Icons.event_note),
+                              title: Text(sc.title),
+                              subtitle: Text(
+                                sc.isMultiDay
+                                    ? '${sc.rangeDisplayTextForDay(sc.date)}  ${sc.tags.map((t) => '#$t').join(' ')}'
+                                    : '${Schedule.dateKey(sc.date)} (${sc.timeDisplayText})  ${sc.tags.map((t) => '#$t').join(' ')}',
+                              ),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _selectedDay = sc.date;
+                                  _focusedDay = sc.date;
+                                });
+                                widget.onCloseSearch?.call();
+                              },
+                            );
+                          },
+                        ),
+                )
+              else ...[
+                if (widget.showTips)
+                  BygoTipBanner(
+                    icon: Icons.touch_app_outlined,
+                    text: '팁: 날짜를 길게 누르면 일정을 바로 추가하며, 달력 하단 바를 끌어 높이를 3단계로 조절할 수 있습니다.',
+                    margin: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                    closeButtonKey:
+                        const ValueKey('calendar_tip_close_button'),
+                    onDismiss: widget.onDismissTips,
+                  ),
 
                     // --- 3단계 반응형 높이 조절 달력 ---
                     AnimatedContainer(
@@ -3160,13 +3124,12 @@ class _CalendarScreenState extends State<CalendarScreen>
             },
           ),
           floatingActionButton: FloatingActionButton(
+            heroTag: 'calendar_fab',
             tooltip: '일정 추가',
             shape: const CircleBorder(),
             onPressed: () => _showScheduleDialog(targetDate: _selectedDay),
             child: const Icon(Icons.add, size: 26),
           ),
         );
-      },
-    );
   }
 }
