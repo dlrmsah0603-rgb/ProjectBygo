@@ -16,6 +16,7 @@
 - [ ] **홈 화면 네이티브 위젯(Widget) 구현** *(부분 구현: Flutter 측 `MethodChannel('com.bygo.app/widget')` 및 인앱 프리뷰 패널 존재, Android 네이티브 `AppWidgetProvider` 미구현)*
   - Android/iOS 네이티브 홈 위젯을 구현해 앱을 열지 않고도 당일 일정 및 체크리스트 달성률 확인/체크 지원
 - [ ] **습관(Habit) 관련 기능 추가** (루틴 반복, 스트릭 트래킹 등)
+- [ ] **일정 탭에서도 할 일 밀어서 삭제 기능 추가** (캘린더 탭 하단 일정 목록 내 할 일 항목 스와이프 삭제 및 실행 취소 지원)
 - [ ] **다중 계정 필터링 지원**
   - 여러 구글/외부 계정 연동 시 계정별 일정/할 일 모아보기 필터링
 
@@ -26,8 +27,6 @@
 - [ ] **AI 관련 기능 추가 (Gemini Flash API 연동)**
   - 자연어 일정 등록 및 맞춤 소지품 추천 체크리스트 자동 생성 (추후 Workspace 데이터 접근 시 MCP 연동 검토)
 - [ ] **다국어(i18n / l10n) 지원 검토**
-- [ ] **기기 화면 모드(라이트/다크) 연동 앱 아이콘 지원**
-  - iOS 18+ `AppIcon.appiconset` `dark`/`tinted` 변형 추가 및 Android `<monochrome>` 테마 아이콘 레이어 추가 검토 *(Android `activity-alias` 동적 전환은 앱 강제 종료·런처 캐시 부작용 고려)*
 
 ---
 
@@ -53,3 +52,4 @@
 - [x] **다중 일(종료 날짜) 일정 생성·연속 가로 바 표시·Google 동기화 및 캘린더 `'오늘'` 버튼 위치 이동** (`Schedule.endDate` 추가 및 종일/시간 지정·반복 지원, `CalendarWeekLayout` 주 단위 혼합 레인 패킹 엔진 및 `TableCalendar` 위 연속 가로 바 렌더링, 회차 시작일 기준 체크리스트 공유·알림/정각 초기화 1회 실행, `GoogleSyncService` 양방향 매핑, 상단 바 `'오늘'` 버튼 `검색 → 동기화 → 오늘` 순으로 우측 끝 이동, `test/multi_day_schedule_test.dart` 및 `test/google_sync_service_test.dart` 테스트 추가)
 - [x] **할 일 탭 날짜별 접기·전체 접기/펼치기·시맨틱 배지·카드형 그룹 UI** (`진행 중`·`완료됨` 섹션별 독립 인메모리 접기 상태, 섹션 헤더 `전체 접기`/`전체 펼치기` 버튼, `cardSurface` 날짜 카드 + `subtleSurface` 세부 사항 박스 톤 분리, `진행 중` 전용 `지연 D+N`/`오늘`/`내일` 배지, 새 할 일 추가·진행 중 마감일 변경 시 해당 날짜 자동 펼침, `test/todo_date_collapse_test.dart` 추가)
 - [x] **전체 UI/UX 개편 (3탭 구조·통합 AppBar 검색·설정 푸시·카드/체크박스 통일·상세 옵션 접기)** (하단 `NavigationBar` 3탭(`캘린더`/`할 일`/`상황`) 축소 및 `설정` `Navigator.push` 별도 화면 전환(`_settingsVersion` 실시간 동기화), 전 탭 우측 상단 `[동기화] → [검색] → [설정]` 순서 고정 및 본문 중복 동기화 버튼 제거, 3탭 통합 인라인 검색(캘린더 날짜 이동·할 일/리프레시/상황 실시간 필터·탭 전환/뒤로가기 자동 종료), 공통 `BygoTipBanner` `×` 닫기 통일, 할 일 빠른 필터 칩(`전체`/`오늘`/`지연`/`기한 없음`) 및 빈 상태 아이콘 개선 *(상단 미니 요약·진행률 카드는 사용자 결정으로 제외)*, 리프레시·상황 목록 `cardSurface` 카드 통일 및 상황/연결 체크리스트 원형 체크박스 통일, 일정·할 일 다이얼로그 `상세 옵션` 접기 영역 도입, `test/ui_ux_overhaul_test.dart` 추가)
+- [x] **기기 화면 모드(라이트/다크) 연동 앱 아이콘 및 앱 테마 연동 스플래시 화면 지원** (Android `activity-alias` `.MainActivityDark`/`.MainActivityLight` `onStop()` 단일 전환·`DONT_KILL_APP` 및 Android 13+ `<monochrome>` 테마 아이콘, iOS 18+ 단일 크기 `AppIcon.appiconset` `any`/`dark`/`tinted`, 앱 설정 테마 연동 `NativeThemeService` ↔ `UiModeManager.setApplicationNightMode` 및 Android 12+ `values-v31`/`values-night-v31`·`BygoSplashScreen` 라이트/다크 대응, `test/editorial_theme_ui_test.dart` 테스트 추가)

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:projectbygo/screens/calendar_screen.dart';
 import 'package:projectbygo/screens/settings_screen.dart';
 import 'package:projectbygo/screens/situation_screen.dart';
 import 'package:projectbygo/screens/todo_screen.dart';
+import 'package:projectbygo/services/native_theme_service.dart';
 import 'package:projectbygo/theme/app_theme.dart';
 import 'package:projectbygo/widgets/bygo_splash_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -173,16 +175,83 @@ void main() {
     });
   });
 
-  testWidgets('BygoSplashScreen displays transparent mark, bygo title, and tagline', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: BygoSplashScreen(),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 600));
+  group('BygoSplashScreen theme adaptation', () {
+    testWidgets('uses light background and light mark in light theme', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: Brightness.light),
+          home: const BygoSplashScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
 
-    expect(find.text('bygo'), findsOneWidget);
-    expect(find.text('일정과 출발 준비를 한 번에'), findsOneWidget);
-    expect(find.byType(Image), findsOneWidget);
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+      expect(scaffold.backgroundColor, const Color(0xFFFFFFFF));
+
+      final image = tester.widget<Image>(find.byType(Image));
+      final provider = image.image as AssetImage;
+      expect(provider.assetName, 'assets/icon/bygo_mark_light.png');
+
+      expect(find.text('bygo'), findsOneWidget);
+      expect(find.text('일정과 출발 준비를 한 번에'), findsOneWidget);
+    });
+
+    testWidgets('uses dark background and dark mark in dark theme', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: Brightness.dark),
+          home: const BygoSplashScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+      expect(scaffold.backgroundColor, const Color(0xFF172029));
+
+      final image = tester.widget<Image>(find.byType(Image));
+      final provider = image.image as AssetImage;
+      expect(provider.assetName, 'assets/icon/bygo_mark.png');
+
+      expect(find.text('bygo'), findsOneWidget);
+      expect(find.text('일정과 출발 준비를 한 번에'), findsOneWidget);
+    });
+  });
+
+  group('NativeThemeService', () {
+    test('invokes setAppThemeMode for system, light, and dark modes', () async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('com.bygo.app/theme_test');
+      final recorded = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        recorded.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final service = NativeThemeService(channel: channel);
+      await service.syncAppThemeMode(ThemeMode.system);
+      await service.syncAppThemeMode(ThemeMode.light);
+      await service.syncAppThemeMode(ThemeMode.dark);
+
+      expect(recorded.map((c) => c.method).toList(), [
+        'setAppThemeMode',
+        'setAppThemeMode',
+        'setAppThemeMode',
+      ]);
+      expect(recorded.map((c) => c.arguments).toList(), [
+        'system',
+        'light',
+        'dark',
+      ]);
+    });
+
+    test('swallows MissingPluginException safely', () async {
+      const channel = MethodChannel('com.bygo.app/theme_missing_test');
+      final service = NativeThemeService(channel: channel);
+      await expectLater(
+        service.syncAppThemeMode(ThemeMode.dark),
+        completes,
+      );
+    });
   });
 }

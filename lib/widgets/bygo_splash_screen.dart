@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
 /// A-2 심볼(투명 `b` + 에메랄드 체크)을 활용한 앱 초기 대기/스플래시 화면.
+///
+/// 현재 앱 테마(`Theme.of(context).brightness`)에 따라 라이트/다크 스플래시로 전환됩니다.
 class BygoSplashScreen extends StatefulWidget {
   const BygoSplashScreen({super.key});
 
   static const Color backgroundColor = Color(0xFF172029);
+  static const Color darkBackgroundColor = Color(0xFF172029);
+  static const Color lightBackgroundColor = Color(0xFFFFFFFF);
   static const Color accentColor = Color(0xFF34D399);
 
   @override
@@ -52,8 +56,23 @@ class _BygoSplashScreenState extends State<BygoSplashScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark
+        ? BygoSplashScreen.darkBackgroundColor
+        : BygoSplashScreen.lightBackgroundColor;
+    final markAsset = isDark
+        ? 'assets/icon/bygo_mark.png'
+        : 'assets/icon/bygo_mark_light.png';
+    final titleColor = isDark ? Colors.white : const Color(0xFF191F28);
+    final subtitleColor = isDark
+        ? Colors.white.withValues(alpha: 0.62)
+        : const Color(0xFF4E5968);
+    final trackColor = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : const Color(0xFFE6EAEF);
+
     return Scaffold(
-      backgroundColor: BygoSplashScreen.backgroundColor,
+      backgroundColor: bgColor,
       body: SafeArea(
         child: Center(
           child: FadeTransition(
@@ -64,7 +83,7 @@ class _BygoSplashScreenState extends State<BygoSplashScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Image.asset(
-                    'assets/icon/bygo_mark.png',
+                    markAsset,
                     width: 108,
                     height: 108,
                     fit: BoxFit.contain,
@@ -77,10 +96,10 @@ class _BygoSplashScreenState extends State<BygoSplashScreen>
                     },
                   ),
                   const SizedBox(height: 18),
-                  const Text(
+                  Text(
                     'bygo',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: titleColor,
                       fontSize: 30,
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.6,
@@ -91,7 +110,7 @@ class _BygoSplashScreenState extends State<BygoSplashScreen>
                   Text(
                     '일정과 출발 준비를 한 번에',
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.62),
+                      color: subtitleColor,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w400,
                       letterSpacing: -0.1,
@@ -105,7 +124,7 @@ class _BygoSplashScreenState extends State<BygoSplashScreen>
                       borderRadius: BorderRadius.circular(999),
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.14),
+                          color: trackColor,
                         ),
                         child: AnimatedBuilder(
                           animation: _pulseController,
