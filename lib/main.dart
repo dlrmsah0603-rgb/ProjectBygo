@@ -814,7 +814,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   void _handleScheduleSavedOrUpdated(Schedule sc) {
     final now = DateTime.now();
     final today = _dateOnly(now);
-    if (sc.occursOn(today)) {
+    if (sc.startsOn(today)) {
       final schedDt = sc.scheduleDateTimeForDay(today);
       final resetKey = '${sc.id}_${Schedule.dateKey(today)}_${sc.time}';
       if (!now.isBefore(schedDt)) {
@@ -912,7 +912,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     if (_autoResetOnScheduleTime) {
       for (final sc in _schedules) {
         if (sc.isDeleted || sc.isAutoRecord) continue;
-        if (!sc.occursOn(today)) continue;
+        if (!sc.startsOn(today)) continue;
 
         final schedDt = sc.scheduleDateTimeForDay(today);
         final resetKey = '${sc.id}_${todayKey}_${sc.time}';

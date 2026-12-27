@@ -581,4 +581,149 @@ void main() {
       expect(parsed.lastEditedTime.isUtc, isFalse);
     });
   });
+
+  group('GoogleSyncService multi-day schedule mapping', () {
+    test('round-trips all-day multi-day schedule using exclusive end.date', () {
+      final trip = Schedule(
+        id: 'trip_all_day',
+        date: DateTime(2026, 12, 28),
+        endDate: DateTime(2026, 12, 30),
+        title: '겨울 여행',
+        time: '00:00',
+        isAllDay: true,
+      );
+
+      final event = service.scheduleToGoogleEventForTest(
+        trip,
+        const [],
+        timeZone: 'Asia/Seoul',
+      );
+      expect(event.start?.date, DateTime(2026, 12, 28));
+      expect(event.end?.date, DateTime(2026, 12, 31));
+      expect(event.extendedProperties?.private?['hasEndDate'], 'true');
+      expect(event.extendedProperties?.private?['endDate'], '2026-12-30');
+
+      final restored = service.googleEventToScheduleForTest(event);
+      expect(restored.isAllDay, isTrue);
+      expect(restored.date, DateTime(2026, 12, 28));
+      expect(restored.endDate, DateTime(2026, 12, 30));
+      expect(restored.durationDays, 2);
+    });
+
+    test('round-trips timed multi-day schedule with and without endTime', () {
+      final withEndTime = Schedule(
+        id: 'conf_1',
+        date: DateTime(2026, 12, 28),
+        endDate: DateTime(2026, 12, 30),
+        title: '학회',
+        time: '14:00',
+        endTime: '10:00',
+      );
+
+      final ev1 = service.scheduleToGoogleEventForTest(
+        withEndTime,
+        const [],
+        timeZone: 'Asia/Seoul',
+      );
+      expect(ev1.start?.dateTime, DateTime(2026, 12, 28, 14, 0));
+      expect(ev1.end?.dateTime, DateTime(2026, 12, 30, 10, 0));
+      expect(ev1.extendedProperties?.private?['hasEndDate'], 'true');
+
+      final restored1 = service.googleEventToScheduleForTest(ev1);
+      expect(restored1.date, DateTime(2026, 12, 28));
+      expect(restored1.endDate, DateTime(2026, 12, 30));
+      expect(restored1.time, '14:00');
+      expect(restored1.endTime, '10:00');
+
+      final withoutEndTime = Schedule(
+        id: 'conf_2',
+        date: DateTime(2026, 12, 28),
+        endDate: DateTime(2026, 12, 30),
+        title: '워크숍',
+        time: '09:00',
+      );
+      final ev2 = service.scheduleToGoogleEventForTest(
+        withoutEndTime,
+        const [],
+        timeZone: 'Asia/Seoul',
+      );
+      expect(ev2.end?.dateTime, DateTime(2026, 12, 30, 23, 59));
+      expect(ev2.extendedProperties?.private?['hasEndTime'], 'false');
+
+      final restored2 = service.googleEventToScheduleForTest(ev2);
+      expect(restored2.date, DateTime(2026, 12, 28));
+      expect(restored2.endDate, DateTime(2026, 12, 30));
+      expect(restored2.endTime, isNull);
+    });
+
+    test('imports external all-day (UTC date), timed multi-day, midnight-end, and extended edits', () {
+      final externalAllDay = cal.Event(
+        id: 'ext_all_day_multi',
+        summary: '외부 연수',
+        start: cal.EventDateTime(date: DateTime.utc(2026, 12, 28)),
+        end: cal.EventDateTime(date: DateTime.utc(2026, 12, 31)),
+      );
+      final impAllDay = service.googleEventToScheduleForTest(externalAllDay);
+      expect(impAllDay.isAllDay, isTrue);
+      expect(impAllDay.date, DateTime(2026, 12, 28));
+      expect(impAllDay.endDate, DateTime(2026, 12, 30));
+
+      final externalMidnight = cal.Event(
+        id: 'ext_midnight',
+        summary: '자정 종료 행사',
+        start: cal.EventDateTime(dateTime: DateTime(2026, 12, 28, 18, 0)),
+        end: cal.EventDateTime(dateTime: DateTime(2026, 12, 29, 0, 0)),
+      );
+      final impMidnight =
+          service.googleEventToScheduleForTest(externalMidnight);
+      expect(impMidnight.date, DateTime(2026, 12, 28));
+      expect(impMidnight.endDate, isNull);
+      expect(impMidnight.isMultiDay, isFalse);
+
+      final existingLocal = Schedule(
+        id: 'local_single',
+        date: DateTime(2026, 12, 28),
+        title: '출장',
+        time: '09:00',
+      );
+      final extendedRemote = cal.Event(
+        id: 'gcal_ext',
+        summary: '출장 연장',
+        start: cal.EventDateTime(dateTime: DateTime(2026, 12, 28, 9, 0)),
+        end: cal.EventDateTime(dateTime: DateTime(2026, 12, 30, 18, 0)),
+        extendedProperties: cal.EventExtendedProperties(
+          private: {'hasEndDate': 'false', 'hasEndTime': 'true'},
+        ),
+      );
+      final merged = service.googleEventToScheduleForTest(
+        extendedRemote,
+        existingLocal: existingLocal,
+      );
+      expect(merged.date, DateTime(2026, 12, 28));
+      expect(merged.endDate, DateTime(2026, 12, 30));
+      expect(merged.endTime, '18:00');
+    });
+
+    test('keeps Bygo overnight single-day event (<24h) as single day on re-import', () {
+      final overnight = Schedule(
+        id: 's_night_2',
+        date: DateTime(2026, 12, 22),
+        title: '야간 배포',
+        time: '23:00',
+        endTime: '02:00',
+      );
+      final ev = service.scheduleToGoogleEventForTest(
+        overnight,
+        const [],
+        timeZone: 'Asia/Seoul',
+      );
+      expect(ev.extendedProperties?.private?['hasEndDate'], 'false');
+      expect(ev.end?.dateTime, DateTime(2026, 12, 23, 2, 0));
+
+      final restored = service.googleEventToScheduleForTest(ev);
+      expect(restored.date, DateTime(2026, 12, 22));
+      expect(restored.endDate, isNull);
+      expect(restored.endTime, '02:00');
+    });
+  });
 }

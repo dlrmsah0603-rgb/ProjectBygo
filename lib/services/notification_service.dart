@@ -441,7 +441,7 @@ class NotificationService {
         schedule.date.month,
         schedule.date.day,
       );
-      if (!schedule.occursOn(singleDay)) return const [];
+      if (!schedule.startsOn(singleDay)) return const [];
       final prepDateTime = schedule.prepDateTimeForDay(singleDay);
       if (prepDateTime == null || !prepDateTime.isAfter(now)) {
         return const [];
@@ -453,7 +453,7 @@ class NotificationService {
     final result = <DateTime>[];
     for (int i = 0; i < horizonDays; i++) {
       final day = startDay.add(Duration(days: i));
-      if (!schedule.occursOn(day)) continue;
+      if (!schedule.startsOn(day)) continue;
       final prepDateTime = schedule.prepDateTimeForDay(day);
       if (prepDateTime == null || !prepDateTime.isAfter(now)) continue;
       result.add(day);

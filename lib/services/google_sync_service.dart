@@ -790,12 +790,15 @@ class GoogleSyncService {
         'prepMinutesBefore': schedule.prepMinutesBefore.toString(),
       'isAllDay': schedule.isAllDay.toString(),
       'hasEndTime': schedule.hasEndTime.toString(),
+      'hasEndDate': schedule.isMultiDay.toString(),
+      if (schedule.isMultiDay && schedule.normalizedEndDate != null)
+        'endDate': Schedule.dateKey(schedule.normalizedEndDate!),
     };
 
     final rrule = _scheduleToRRule(schedule);
 
     // 1) 종일 일정인 경우 (All-day event)
-    // 구글 캘린더 API 규격: start.date = YYYY-MM-DD, end.date = YYYY-MM-DD (종료일 + 1일)
+    // 구글 캘린더 API 규격: start.date = YYYY-MM-DD, end.date = YYYY-MM-DD (포함 종료일 + 1일)
     // dateTime과 timeZone은 전달하지 않아야 400 충돌 에러가 발생하지 않습니다.
     if (schedule.isAllDay) {
       final startDate = DateTime(
@@ -803,13 +806,15 @@ class GoogleSyncService {
         schedule.date.month,
         schedule.date.day,
       );
-      final nextDay = startDate.add(const Duration(days: 1));
+      final inclusiveEnd =
+          Schedule.addCalendarDays(startDate, schedule.durationDays);
+      final exclusiveEnd = Schedule.addCalendarDays(inclusiveEnd, 1);
 
       return cal.Event(
         summary: schedule.title.trim().isEmpty ? '(일정)' : schedule.title.trim(),
         colorId: googleColorId,
         start: cal.EventDateTime(date: startDate),
-        end: cal.EventDateTime(date: nextDay),
+        end: cal.EventDateTime(date: exclusiveEnd),
         recurrence: rrule != null ? <String>[rrule] : null,
         extendedProperties: cal.EventExtendedProperties(private: privateProps),
       );
@@ -831,8 +836,16 @@ class GoogleSyncService {
     }
 
     final startDt = schedule.scheduledDateTimeOn(baseDate);
-    final endDt = schedule.endDateTimeForDay(baseDate) ??
-        startDt.add(const Duration(hours: 1));
+    final DateTime endDt;
+    final explicitEndDt = schedule.endDateTimeForDay(baseDate);
+    if (explicitEndDt != null) {
+      endDt = explicitEndDt;
+    } else if (schedule.isMultiDay) {
+      final endDay = Schedule.addCalendarDays(baseDate, schedule.durationDays);
+      endDt = DateTime(endDay.year, endDay.month, endDay.day, 23, 59);
+    } else {
+      endDt = startDt.add(const Duration(hours: 1));
+    }
     final effectiveTz = timeZone ?? _cachedLocalTimeZone ?? 'Asia/Seoul';
 
     return cal.Event(
@@ -863,9 +876,19 @@ class GoogleSyncService {
         (existingLocal?.isAllDay ?? false);
 
     DateTime eventDate;
+    DateTime? parsedEndDate;
     if (isGoogleAllDay && event.start?.date != null) {
-      final d = event.start!.date!.toLocal();
-      eventDate = DateTime(d.year, d.month, d.day);
+      // UTC 음수 오프셋 환경에서도 날짜가 밀리지 않도록 date 필드는 toLocal() 없이 연/월/일 사용
+      final rawStart = event.start!.date!;
+      eventDate = DateTime(rawStart.year, rawStart.month, rawStart.day);
+      final rawEnd = event.end?.date;
+      if (rawEnd != null) {
+        final exclusiveEnd = DateTime(rawEnd.year, rawEnd.month, rawEnd.day);
+        final inclusiveEnd = Schedule.addCalendarDays(exclusiveEnd, -1);
+        if (inclusiveEnd.isAfter(eventDate)) {
+          parsedEndDate = inclusiveEnd;
+        }
+      }
     } else {
       final startLocal = (event.start?.dateTime ??
               event.start?.date ??
@@ -873,6 +896,28 @@ class GoogleSyncService {
               DateTime.now())
           .toLocal();
       eventDate = DateTime(startLocal.year, startLocal.month, startLocal.day);
+
+      if (event.end?.dateTime != null) {
+        final endLocal = event.end!.dateTime!.toLocal();
+        final endDay = DateTime(endLocal.year, endLocal.month, endLocal.day);
+        final isMidnightEnd = endLocal.hour == 0 &&
+            endLocal.minute == 0 &&
+            endLocal.second == 0;
+        final effectiveEndDay = (isMidnightEnd && endDay.isAfter(eventDate))
+            ? Schedule.addCalendarDays(endDay, -1)
+            : endDay;
+        if (effectiveEndDay.isAfter(eventDate)) {
+          final isBygoOvernightSingle =
+              privateProps['hasEndDate'] == 'false' &&
+                  event.start?.dateTime != null &&
+                  endLocal.difference(startLocal) < const Duration(hours: 24);
+          if (!isBygoOvernightSingle) {
+            parsedEndDate = effectiveEndDay;
+          }
+        }
+      } else {
+        parsedEndDate = existingLocal?.normalizedEndDate;
+      }
     }
 
     final String timeStr;
@@ -926,6 +971,7 @@ class GoogleSyncService {
     final baseSchedule = Schedule(
       id: resolvedLocalId,
       date: eventDate,
+      endDate: parsedEndDate,
       title: event.summary ?? existingLocal?.title ?? '(제목 없음)',
       time: timeStr,
       endTime: endTimeStr,

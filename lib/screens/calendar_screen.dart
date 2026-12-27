@@ -8,6 +8,7 @@ import '../services/google_sync_service.dart';
 import '../services/korean_holiday_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/calendar_week_layout.dart';
 import 'settings_screen.dart';
 
 enum _CalendarHeightStage { twoWeeks, month, expanded }
@@ -199,7 +200,15 @@ class _CalendarScreenState extends State<CalendarScreen>
           : (sc.tag.trim().isNotEmpty ? <String>[sc.tag.trim()] : <String>[]);
       return scTags.any((t) => activeTagFilters.contains(t.trim()));
     }).toList()
-      ..sort((a, b) => a.time.compareTo(b.time));
+      ..sort((a, b) {
+        if (a.isMultiDay != b.isMultiDay) {
+          return a.isMultiDay ? -1 : 1;
+        }
+        if (a.isAllDay != b.isAllDay) {
+          return a.isAllDay ? -1 : 1;
+        }
+        return a.time.compareTo(b.time);
+      });
   }
 
   List<TodoItem> _getTodosForDayFrom(
@@ -365,19 +374,19 @@ class _CalendarScreenState extends State<CalendarScreen>
     if (choice == null || !mounted) return;
     HapticFeedback.mediumImpact();
 
+    final normTargetDay = DateTime(targetDay.year, targetDay.month, targetDay.day);
+    final occStart = schedule.occurrenceStartOn(normTargetDay) ?? normTargetDay;
+
     setState(() {
       if (choice == 'only_this') {
-        final key = Schedule.dateKey(targetDay);
+        final key = Schedule.dateKey(occStart);
         if (!schedule.excludedDates.contains(key)) {
           schedule.excludedDates.add(key);
           schedule.markUpdated();
         }
       } else if (choice == 'this_and_following') {
-        final dayBefore =
-            DateTime(targetDay.year, targetDay.month, targetDay.day)
-                .subtract(const Duration(days: 1));
-        final startNorm = DateTime(
-            schedule.date.year, schedule.date.month, schedule.date.day);
+        final dayBefore = Schedule.addCalendarDays(occStart, -1);
+        final startNorm = schedule.normalizedStartDate;
         if (dayBefore.isBefore(startNorm)) {
           _removeOrSoftDeleteSchedule(schedule);
         } else {
@@ -401,6 +410,7 @@ class _CalendarScreenState extends State<CalendarScreen>
       initialDay.month,
       initialDay.day,
     );
+    DateTime? endDate = existing?.normalizedEndDate;
 
     final titleController =
         TextEditingController(text: existing?.title ?? '');
@@ -547,7 +557,36 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   lastDate: DateTime(2035),
                                 );
                                 if (picked != null) {
-                                  setDialogState(() => startDate = picked);
+                                  final normPicked = DateTime(
+                                    picked.year,
+                                    picked.month,
+                                    picked.day,
+                                  );
+                                  setDialogState(() {
+                                    if (endDate != null) {
+                                      if (normPicked.isAfter(endDate!)) {
+                                        final oldSpan =
+                                            Schedule.calendarDayDiff(
+                                          startDate,
+                                          endDate!,
+                                        );
+                                        endDate = Schedule.addCalendarDays(
+                                          normPicked,
+                                          oldSpan,
+                                        );
+                                      } else if (normPicked
+                                          .isAtSameMomentAs(endDate!)) {
+                                        endDate = null;
+                                      }
+                                    }
+                                    startDate = normPicked;
+                                    if (repeatEndDate.isBefore(startDate)) {
+                                      repeatEndDate = Schedule.addCalendarDays(
+                                        startDate,
+                                        30,
+                                      );
+                                    }
+                                  });
                                 }
                               },
                               icon: const Icon(Icons.calendar_today, size: 16),
@@ -602,6 +641,56 @@ class _CalendarScreenState extends State<CalendarScreen>
                                 selectedEndTime = null;
                                 prepMinutesBefore = null;
                               }),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('schedule_end_date_button'),
+                              onPressed: () async {
+                                HapticFeedback.selectionClick();
+                                final picked = await showDatePicker(
+                                  context: ctx,
+                                  initialDate: endDate ?? startDate,
+                                  firstDate: startDate,
+                                  lastDate: DateTime(2035),
+                                );
+                                if (picked != null) {
+                                  final normPicked = DateTime(
+                                    picked.year,
+                                    picked.month,
+                                    picked.day,
+                                  );
+                                  setDialogState(() {
+                                    endDate = normPicked.isAfter(startDate)
+                                        ? normPicked
+                                        : null;
+                                  });
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.date_range_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                endDate == null
+                                    ? '종료 날짜: 시작일과 동일'
+                                    : '종료: ${endDate!.year}.${endDate!.month}.${endDate!.day} (${Schedule.calendarDayDiff(startDate, endDate!) + 1}일간)',
+                              ),
+                            ),
+                          ),
+                          if (endDate != null)
+                            IconButton(
+                              key: const ValueKey(
+                                'schedule_end_date_clear_button',
+                              ),
+                              tooltip: '종료 날짜 지우기',
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () =>
+                                  setDialogState(() => endDate = null),
                             ),
                         ],
                       ),
@@ -974,11 +1063,19 @@ class _CalendarScreenState extends State<CalendarScreen>
                     final effectiveEndTime = isAllDay ? null : selectedEndTime;
                     final effectivePrep =
                         isAllDay ? null : prepMinutesBefore;
+                    final effectiveEndDate =
+                        (endDate != null && endDate!.isAfter(startDate))
+                            ? endDate
+                            : null;
+                    final newSpanDays = effectiveEndDate != null
+                        ? Schedule.calendarDayDiff(startDate, effectiveEndDate)
+                        : 0;
 
                     if (existing == null) {
                       final created = Schedule(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
                         date: startDate,
+                        endDate: effectiveEndDate,
                         title: title,
                         time: effectiveTime,
                         endTime: effectiveEndTime,
@@ -1003,15 +1100,26 @@ class _CalendarScreenState extends State<CalendarScreen>
                     if (!existing.isRepeating) {
                       final situationChanged =
                           existing.situationName != selectedSituationName;
+                      final oldStartKey =
+                          Schedule.dateKey(existing.normalizedStartDate);
+                      final newStartKey = Schedule.dateKey(startDate);
+                      if (situationChanged) {
+                        existing.checkedItemIdsByDate.clear();
+                      } else if (oldStartKey != newStartKey &&
+                          existing.checkedItemIdsByDate
+                              .containsKey(oldStartKey)) {
+                        existing.checkedItemIdsByDate[newStartKey] =
+                            List<String>.from(
+                          existing.checkedItemIdsByDate.remove(oldStartKey)!,
+                        );
+                      }
                       existing.date = startDate;
+                      existing.endDate = effectiveEndDate;
                       existing.title = title;
                       existing.time = effectiveTime;
                       existing.endTime = effectiveEndTime;
                       existing.tags = List<String>.from(selectedTags);
                       existing.situationName = selectedSituationName;
-                      if (situationChanged) {
-                        existing.checkedItemIdsByDate.clear();
-                      }
                       existing.repeatType = repeatType;
                       existing.repeatInterval = parsedInterval;
                       existing.repeatWeekdays = finalWeekdays;
@@ -1056,8 +1164,17 @@ class _CalendarScreenState extends State<CalendarScreen>
 
                     if (editScope == null) return;
 
+                    final normSelectedDay = DateTime(
+                      _selectedDay.year,
+                      _selectedDay.month,
+                      _selectedDay.day,
+                    );
+                    final occStart =
+                        existing.occurrenceStartOn(normSelectedDay) ??
+                            normSelectedDay;
+
                     if (editScope == 'only_this') {
-                      final key = Schedule.dateKey(_selectedDay);
+                      final key = Schedule.dateKey(occStart);
                       if (!existing.excludedDates.contains(key)) {
                         existing.excludedDates.add(key);
                         existing.markUpdated();
@@ -1071,9 +1188,13 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   ),
                                 }
                               : null;
+                      final singleEndDate = newSpanDays > 0
+                          ? Schedule.addCalendarDays(occStart, newSpanDays)
+                          : null;
                       final single = Schedule(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
-                        date: _selectedDay,
+                        date: occStart,
+                        endDate: singleEndDate,
                         title: title,
                         time: effectiveTime,
                         endTime: effectiveEndTime,
@@ -1088,12 +1209,8 @@ class _CalendarScreenState extends State<CalendarScreen>
                       widget.schedules.add(single);
                       widget.onScheduleSavedOrUpdated?.call(single);
                     } else if (editScope == 'this_and_following') {
-                      final selectedKey = Schedule.dateKey(_selectedDay);
-                      final dayBefore = DateTime(
-                        _selectedDay.year,
-                        _selectedDay.month,
-                        _selectedDay.day,
-                      ).subtract(const Duration(days: 1));
+                      final selectedKey = Schedule.dateKey(occStart);
+                      final dayBefore = Schedule.addCalendarDays(occStart, -1);
                       existing.repeatEndDate = dayBefore;
                       existing.repeatCount = null;
                       existing.markUpdated();
@@ -1107,9 +1224,13 @@ class _CalendarScreenState extends State<CalendarScreen>
                                       entry.key: List<String>.from(entry.value),
                                 }
                               : null;
+                      final splitEndDate = newSpanDays > 0
+                          ? Schedule.addCalendarDays(occStart, newSpanDays)
+                          : null;
                       final split = Schedule(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
-                        date: _selectedDay,
+                        date: occStart,
+                        endDate: splitEndDate,
                         title: title,
                         time: effectiveTime,
                         endTime: effectiveEndTime,
@@ -1131,6 +1252,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                       final situationChanged =
                           existing.situationName != selectedSituationName;
                       existing.date = startDate;
+                      existing.endDate = effectiveEndDate;
                       existing.title = title;
                       existing.time = effectiveTime;
                       existing.endTime = effectiveEndTime;
@@ -1218,7 +1340,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${schedule.title} (${schedule.timeDisplayText})',
+                                  '${schedule.title} (${schedule.rangeDisplayTextForDay(targetDate)})',
                                   style: const TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.bold,
@@ -1303,7 +1425,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                           targetDate, item.id);
                                   return CheckboxListTile(
                                     key: ValueKey(
-                                        'sheet_${schedule.id}_${Schedule.dateKey(targetDate)}_${item.id}'),
+                                        'sheet_${schedule.id}_${schedule.checklistDateKeyFor(targetDate)}_${item.id}'),
                                     value: isItemChecked,
                                     activeColor: activeColor,
                                     controlAffinity:
@@ -1353,13 +1475,15 @@ class _CalendarScreenState extends State<CalendarScreen>
     DateTime day,
     DateTime focusedDay,
     ColorScheme scheme, {
-    required List<Schedule> activeSchedules,
+    required List<Schedule> filteredSchedules,
     required List<TodoItem> activeTodos,
-    required Set<String> activeTagFilters,
     required Map<String, Situation> situationByName,
     required Map<String, Situation> situationByTag,
+    required Map<String, CalendarWeekLayout> weekLayoutCache,
+    required Map<String, bool> weekHolidayCache,
   }) {
     final palette = context.bygoPalette;
+    final normDay = DateTime(day.year, day.month, day.day);
     final isToday = isSameDay(day, DateTime.now());
     final isSelected = isSameDay(day, _selectedDay);
     final isOutside = day.month != focusedDay.month;
@@ -1373,141 +1497,311 @@ class _CalendarScreenState extends State<CalendarScreen>
     final selectedBg = holiday != null
         ? palette.holidayBg
         : scheme.primary.withValues(alpha: isDark ? 0.24 : 0.13);
-    final events = <Object>[
-      ..._getSchedulesForDayFrom(day, activeSchedules, activeTagFilters),
-      ..._getTodosForDayFrom(day, activeTodos),
-    ];
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: palette.hairline, width: 0.7),
-        ),
+    final col = normDay.weekday % 7; // 0(일) ~ 6(토)
+    final weekStart = Schedule.addCalendarDays(normDay, -col);
+    final weekKey = Schedule.dateKey(weekStart);
+
+    final weekLayout = weekLayoutCache.putIfAbsent(
+      weekKey,
+      () => CalendarWeekLayout.compute(
+        weekStart: weekStart,
+        schedules: filteredSchedules,
+        todos: activeTodos,
       ),
-      child: AnimatedContainer(
-        key: ValueKey('calendar_cell_${day.year}_${day.month}_${day.day}'),
-        width: double.infinity,
-        height: double.infinity,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        margin: const EdgeInsets.symmetric(horizontal: 1.0, vertical: 1.0),
-        padding: const EdgeInsets.fromLTRB(1.5, 2.0, 1.5, 1.0),
-        decoration: BoxDecoration(
-          shape: BoxShape.rectangle,
-          borderRadius: BorderRadius.circular(8.0),
-          color: isSelected
-              ? selectedBg
-              : selectedBg.withValues(alpha: 0.0),
-          border: isToday
-              ? Border.all(color: scheme.primary, width: 1.6)
-              : null,
-        ),
-        child: LayoutBuilder(
-          builder: (context, cellConstraints) {
-            final dateText = Text(
-              '${day.day}',
-              key: ValueKey(
-                  'calendar_day_text_${day.year}_${day.month}_${day.day}'),
-              maxLines: 1,
-              textAlign: TextAlign.center,
-              textScaler: MediaQuery.textScalerOf(context).clamp(
-                maxScaleFactor: 1.15,
-              ),
-              style: TextStyle(
-                fontSize: 11.5,
-                height: 1.15,
-                fontWeight: (isToday || isSelected || holiday != null)
-                    ? FontWeight.w700
-                    : FontWeight.w500,
-                color: holiday != null
-                    ? (isOutside
-                        ? holidayRed.withValues(alpha: 0.4)
-                        : holidayRed)
-                    : isOutside
-                        ? palette.inkMuted.withValues(alpha: 0.4)
-                        : isToday
+    );
+    final weekHasHoliday = weekHolidayCache.putIfAbsent(
+      weekKey,
+      () =>
+          widget.showHolidays &&
+          weekLayout.weekDays
+              .any((d) => KoreanHolidayService.instance.getHoliday(d) != null),
+    );
+
+    const double dateRowHeight = 16.0;
+    const double holidayRowHeight = 10.5;
+    const double badgeHeight = 12.0;
+    const double badgeGap = 1.0;
+    const double moreLineHeight = 9.0;
+    // DecoratedBox 상단 선(0.0, border는 내부를 밀지 않음) + margin(1.0) + (border+padding 합산 2.0) = 3.0px
+    const double cellContentTopOffset = 3.0;
+
+    return LayoutBuilder(
+      builder: (context, outerConstraints) {
+        final cellW = outerConstraints.maxWidth;
+        final cellH = outerConstraints.maxHeight;
+
+        final dateText = Text(
+          '${day.day}',
+          key: ValueKey('calendar_day_text_${day.year}_${day.month}_${day.day}'),
+          maxLines: 1,
+          textAlign: TextAlign.center,
+          textScaler: MediaQuery.textScalerOf(context).clamp(
+            maxScaleFactor: 1.15,
+          ),
+          style: TextStyle(
+            fontSize: 11.5,
+            height: 1.15,
+            fontWeight: (isToday || isSelected || holiday != null)
+                ? FontWeight.w700
+                : FontWeight.w500,
+            color: holiday != null
+                ? (isOutside ? holidayRed.withValues(alpha: 0.4) : holidayRed)
+                : isOutside
+                    ? palette.inkMuted.withValues(alpha: 0.4)
+                    : isToday
+                        ? scheme.primary
+                        : isSelected
                             ? scheme.primary
-                            : isSelected
-                                ? scheme.primary
-                                : isWeekend
-                                    ? palette.inkSecondary
-                                    : palette.inkPrimary,
-              ),
-            );
+                            : isWeekend
+                                ? palette.inkSecondary
+                                : palette.inkPrimary,
+          ),
+        );
 
-            // Extreme shrink-drag guard: avoid RenderFlex overflow when row height is temporarily tiny
-            if (cellConstraints.maxHeight < 16.0) {
-              return Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: dateText,
-                ),
-              );
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 1.0),
-                  child: dateText,
-                ),
-                if (holiday != null && cellConstraints.maxHeight >= 28.0)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 1.0),
-                    child: Text(
-                      holiday.shortName,
-                      key: ValueKey(
-                          'calendar_holiday_text_${day.year}_${day.month}_${day.day}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      textScaler: MediaQuery.textScalerOf(context).clamp(
-                        maxScaleFactor: 1.05,
-                      ),
-                      style: TextStyle(
-                        fontSize: 8.0,
-                        height: 1.1,
-                        fontWeight: FontWeight.w600,
-                        color: isOutside
-                            ? holidayRed.withValues(alpha: 0.45)
-                            : holidayRed,
-                      ),
+        final cellDecoration = DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: palette.hairline, width: 0.7),
+            ),
+          ),
+          child: AnimatedContainer(
+            key: ValueKey('calendar_cell_${day.year}_${day.month}_${day.day}'),
+            width: double.infinity,
+            height: double.infinity,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+            margin: const EdgeInsets.symmetric(horizontal: 1.0, vertical: 1.0),
+            padding: isToday
+                ? const EdgeInsets.fromLTRB(0.0, 0.4, 0.0, 0.0)
+                : const EdgeInsets.fromLTRB(1.5, 2.0, 1.5, 1.0),
+            decoration: BoxDecoration(
+              shape: BoxShape.rectangle,
+              borderRadius: BorderRadius.circular(8.0),
+              color: isSelected
+                  ? selectedBg
+                  : selectedBg.withValues(alpha: 0.0),
+              border: isToday
+                  ? Border.all(color: scheme.primary, width: 1.6)
+                  : null,
+            ),
+            child: cellH < 21.0
+                ? Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: dateText,
                     ),
+                  )
+                : _buildCellInnerContent(
+                    day: day,
+                    dateText: dateText,
+                    holiday: holiday,
+                    holidayRed: holidayRed,
+                    isOutside: isOutside,
+                    cellH: cellH,
+                    dateRowHeight: dateRowHeight,
+                    holidayRowHeight: holidayRowHeight,
+                    cellContentTopOffset: cellContentTopOffset,
+                    badgeHeight: badgeHeight,
+                    badgeGap: badgeGap,
+                    moreLineHeight: moreLineHeight,
+                    col: col,
+                    weekHasHoliday: weekHasHoliday,
+                    weekLayout: weekLayout,
+                    scheme: scheme,
+                    situationByName: situationByName,
+                    situationByTag: situationByTag,
                   ),
-                Expanded(
-                  child: events.isEmpty
-                      ? const SizedBox.shrink()
-                      : LayoutBuilder(
-                          builder: (context, constraints) => _buildCellEvents(
-                            events: events,
-                            availableHeight: constraints.maxHeight,
-                            scheme: scheme,
-                            isOutside: isOutside,
-                            situationByName: situationByName,
-                            situationByTag: situationByTag,
-                          ),
-                        ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+          ),
+        );
+
+        if (cellH < 21.0) {
+          return cellDecoration;
+        }
+
+        final canShowHoliday = cellH >= 33.0;
+        final reserveHolidayRow = canShowHoliday &&
+            weekHasHoliday &&
+            (holiday != null || weekLayout.hasMultiDaySpan);
+        final eventAreaTop = cellContentTopOffset +
+            dateRowHeight +
+            (reserveHolidayRow ? holidayRowHeight : 0.0);
+        final eventAvailableHeight = cellH - eventAreaTop - 2.0;
+
+        if (eventAvailableHeight < badgeHeight) {
+          return cellDecoration;
+        }
+
+        final maxLanes = ((eventAvailableHeight + badgeGap) /
+                (badgeHeight + badgeGap))
+            .floor();
+        final visibleLanes = _computeVisibleLanesForWeek(
+          weekLayout: weekLayout,
+          maxLanes: maxLanes,
+          eventAvailableHeight: eventAvailableHeight,
+          badgeHeight: badgeHeight,
+          badgeGap: badgeGap,
+          moreLineHeight: moreLineHeight,
+        );
+
+        final endingBars = weekLayout
+            .multiDayEndingAt(col)
+            .where((p) => p.lane < visibleLanes)
+            .toList();
+
+        if (endingBars.isEmpty) {
+          return cellDecoration;
+        }
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: cellDecoration),
+            ...endingBars.map(
+              (placed) => _buildSpanningBarOverlay(
+                placed: placed,
+                weekLayout: weekLayout,
+                weekStart: weekStart,
+                focusedDay: focusedDay,
+                cellW: cellW,
+                eventAreaTop: eventAreaTop,
+                badgeHeight: badgeHeight,
+                badgeGap: badgeGap,
+                scheme: scheme,
+                situationByName: situationByName,
+                situationByTag: situationByTag,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildCellEvents({
-    required List<Object> events,
+  int _computeVisibleLanesForWeek({
+    required CalendarWeekLayout weekLayout,
+    required int maxLanes,
+    required double eventAvailableHeight,
+    required double badgeHeight,
+    required double badgeGap,
+    required double moreLineHeight,
+  }) {
+    if (maxLanes <= 0) return 0;
+    if (!weekLayout.hasMultiDaySpan || maxLanes < 2) return maxLanes;
+
+    final usedHeight = maxLanes * badgeHeight + (maxLanes - 1) * badgeGap;
+    final leftoverHeight = eventAvailableHeight - usedHeight;
+    if (leftoverHeight >= moreLineHeight + badgeGap) return maxLanes;
+
+    for (int c = 0; c < 7; c++) {
+      final overflow = weekLayout.overflowCount(c, maxLanes);
+      if (overflow <= 0) continue;
+      final lastSlot = weekLayout.slotsAt(c)[maxLanes - 1];
+      if (lastSlot != null && lastSlot.segment.isMultiDay) {
+        return maxLanes - 1;
+      }
+    }
+    return maxLanes;
+  }
+
+  Widget _buildCellInnerContent({
+    required DateTime day,
+    required Widget dateText,
+    required KoreanHoliday? holiday,
+    required Color holidayRed,
+    required bool isOutside,
+    required double cellH,
+    required double dateRowHeight,
+    required double holidayRowHeight,
+    required double cellContentTopOffset,
+    required double badgeHeight,
+    required double badgeGap,
+    required double moreLineHeight,
+    required int col,
+    required bool weekHasHoliday,
+    required CalendarWeekLayout weekLayout,
+    required ColorScheme scheme,
+    required Map<String, Situation> situationByName,
+    required Map<String, Situation> situationByTag,
+  }) {
+    final canShowHoliday = cellH >= 33.0;
+    final reserveHolidayRow = canShowHoliday &&
+        weekHasHoliday &&
+        (holiday != null || weekLayout.hasMultiDaySpan);
+    final eventAreaTop = cellContentTopOffset +
+        dateRowHeight +
+        (reserveHolidayRow ? holidayRowHeight : 0.0);
+    final eventAvailableHeight = cellH - eventAreaTop - 2.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: dateRowHeight,
+          child: Center(child: dateText),
+        ),
+        if (holiday != null && canShowHoliday)
+          SizedBox(
+            height: holidayRowHeight,
+            child: Center(
+              child: Text(
+                holiday.shortName,
+                key: ValueKey(
+                  'calendar_holiday_text_${day.year}_${day.month}_${day.day}',
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                textScaler: MediaQuery.textScalerOf(context).clamp(
+                  maxScaleFactor: 1.05,
+                ),
+                style: TextStyle(
+                  fontSize: 8.0,
+                  height: 1.1,
+                  fontWeight: FontWeight.w600,
+                  color: isOutside
+                      ? holidayRed.withValues(alpha: 0.45)
+                      : holidayRed,
+                ),
+              ),
+            ),
+          )
+        else if (reserveHolidayRow)
+          SizedBox(height: holidayRowHeight),
+        Expanded(
+          child: _buildCellLaneColumn(
+            col: col,
+            weekLayout: weekLayout,
+            availableHeight: eventAvailableHeight,
+            badgeHeight: badgeHeight,
+            badgeGap: badgeGap,
+            moreLineHeight: moreLineHeight,
+            scheme: scheme,
+            isOutside: isOutside,
+            situationByName: situationByName,
+            situationByTag: situationByTag,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCellLaneColumn({
+    required int col,
+    required CalendarWeekLayout weekLayout,
     required double availableHeight,
+    required double badgeHeight,
+    required double badgeGap,
+    required double moreLineHeight,
     required ColorScheme scheme,
     required bool isOutside,
     required Map<String, Situation> situationByName,
     required Map<String, Situation> situationByTag,
   }) {
-    const double badgeHeight = 12.0;
-    const double badgeGap = 1.0;
-    const double moreLineHeight = 9.0;
+    final covering = weekLayout.allCovering(col);
+    if (covering.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     if (availableHeight < badgeHeight) {
       if (availableHeight < 5.0) {
@@ -1517,16 +1811,17 @@ class _CalendarScreenState extends State<CalendarScreen>
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
-          children: events.take(4).map((ev) {
+          children: covering.take(4).map((placed) {
             Color dotColor = scheme.primary;
-            if (ev is Schedule) {
+            final sc = placed.segment.schedule;
+            if (sc != null) {
               dotColor = _findSituationForScheduleIndexed(
-                    ev,
+                    sc,
                     situationByName,
                     situationByTag,
                   )?.color ??
                   scheme.primary;
-            } else if (ev is TodoItem) {
+            } else if (placed.segment.todo != null) {
               dotColor = Colors.teal;
             }
             return Container(
@@ -1543,54 +1838,70 @@ class _CalendarScreenState extends State<CalendarScreen>
       );
     }
 
-    final maxBadges =
+    final maxLanes =
         ((availableHeight + badgeGap) / (badgeHeight + badgeGap)).floor();
-    final displayCount =
-        events.length < maxBadges ? events.length : maxBadges;
-    final extraCount = events.length - displayCount;
+    final visibleLanes = _computeVisibleLanesForWeek(
+      weekLayout: weekLayout,
+      maxLanes: maxLanes,
+      eventAvailableHeight: availableHeight,
+      badgeHeight: badgeHeight,
+      badgeGap: badgeGap,
+      moreLineHeight: moreLineHeight,
+    );
+    final slots = weekLayout.slotsAt(col);
+    final extraCount = weekLayout.overflowCount(col, visibleLanes);
     final usedHeight =
-        displayCount * badgeHeight + (displayCount - 1) * badgeGap;
+        visibleLanes * badgeHeight + (visibleLanes - 1) * badgeGap;
     final leftoverHeight = availableHeight - usedHeight;
     final showSeparateMoreLine =
         extraCount > 0 && leftoverHeight >= moreLineHeight + badgeGap;
+    final lastSlot = visibleLanes > 0 ? slots[visibleLanes - 1] : null;
+    final showMiniOverflowPill = extraCount > 0 &&
+        !showSeparateMoreLine &&
+        (lastSlot == null || lastSlot.segment.isMultiDay);
 
-    return ClipRect(
+    final column = ClipRect(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (int i = 0; i < displayCount; i++) ...[
-            if (i > 0) const SizedBox(height: badgeGap),
+          for (int lane = 0; lane < visibleLanes; lane++) ...[
+            if (lane > 0) SizedBox(height: badgeGap),
             Builder(
               builder: (context) {
-                final ev = events[i];
+                final placed = slots[lane];
+                if (placed == null || placed.segment.isMultiDay) {
+                  return SizedBox(height: badgeHeight);
+                }
+
+                final seg = placed.segment;
                 Color badgeColor = scheme.primary;
-                String title = '';
+                String title = seg.title;
                 bool isCompleted = false;
 
-                if (ev is Schedule) {
+                if (seg.schedule != null) {
                   final sit = _findSituationForScheduleIndexed(
-                    ev,
+                    seg.schedule!,
                     situationByName,
                     situationByTag,
                   );
                   badgeColor = sit?.color ?? scheme.primary;
-                  title = ev.title;
-                } else if (ev is TodoItem) {
+                } else if (seg.todo != null) {
                   badgeColor = context.bygoPalette.todoAccent;
-                  title = ev.title;
-                  isCompleted = ev.isCompleted;
+                  isCompleted = seg.todo!.isCompleted;
                 }
 
                 final showInlineExtra = extraCount > 0 &&
                     !showSeparateMoreLine &&
-                    i == displayCount - 1;
+                    !showMiniOverflowPill &&
+                    lane == visibleLanes - 1;
                 final titleStyle = TextStyle(
                   fontSize: 8.5,
                   height: 1.1,
                   fontWeight: FontWeight.w600,
-                  color:
-                      isOutside ? badgeColor.withValues(alpha: 0.55) : badgeColor,
+                  color: isOutside
+                      ? badgeColor.withValues(alpha: 0.55)
+                      : badgeColor,
                   decoration:
                       isCompleted ? TextDecoration.lineThrough : null,
                 );
@@ -1640,7 +1951,7 @@ class _CalendarScreenState extends State<CalendarScreen>
             ),
           ],
           if (showSeparateMoreLine) ...[
-            const SizedBox(height: badgeGap),
+            SizedBox(height: badgeGap),
             SizedBox(
               height: moreLineHeight,
               child: Center(
@@ -1661,7 +1972,135 @@ class _CalendarScreenState extends State<CalendarScreen>
         ],
       ),
     );
+
+    if (!showMiniOverflowPill) {
+      return column;
+    }
+
+    return Stack(
+      children: [
+        column,
+        Positioned(
+          right: 1.0,
+          bottom: 0.0,
+          child: IgnorePointer(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 0.5),
+              decoration: BoxDecoration(
+                color: scheme.surface.withValues(alpha: 0.9),
+                borderRadius: BorderRadius.circular(4.0),
+              ),
+              child: Text(
+                '+$extraCount',
+                maxLines: 1,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontSize: 7.0,
+                  height: 1.0,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
+
+  Widget _buildSpanningBarOverlay({
+    required PlacedWeekSegment placed,
+    required CalendarWeekLayout weekLayout,
+    required DateTime weekStart,
+    required DateTime focusedDay,
+    required double cellW,
+    required double eventAreaTop,
+    required double badgeHeight,
+    required double badgeGap,
+    required ColorScheme scheme,
+    required Map<String, Situation> situationByName,
+    required Map<String, Situation> situationByTag,
+  }) {
+    final seg = placed.segment;
+    final sc = seg.schedule!;
+    final leftInset = seg.continuesFromPrevWeek ? 0.0 : 2.5;
+    final rightInset = seg.continuesToNextWeek ? 0.0 : 2.5;
+    final barWidth = seg.spanCols * cellW - leftInset - rightInset;
+    if (barWidth <= 2.0) {
+      return const SizedBox.shrink();
+    }
+
+    final left = -(seg.spanCols - 1) * cellW + leftInset;
+    final top = eventAreaTop + placed.lane * (badgeHeight + badgeGap);
+
+    bool isAllOutside = true;
+    for (int c = seg.startCol; c <= seg.endCol; c++) {
+      if (weekLayout.weekDays[c].month == focusedDay.month) {
+        isAllOutside = false;
+        break;
+      }
+    }
+
+    final sit = _findSituationForScheduleIndexed(
+      sc,
+      situationByName,
+      situationByTag,
+    );
+    final badgeColor = sit?.color ?? scheme.primary;
+    final borderRadius = BorderRadius.horizontal(
+      left: seg.continuesFromPrevWeek ? Radius.zero : const Radius.circular(4.0),
+      right: seg.continuesToNextWeek ? Radius.zero : const Radius.circular(4.0),
+    );
+
+    return Positioned(
+      left: left,
+      top: top,
+      width: barWidth,
+      height: badgeHeight,
+      child: IgnorePointer(
+        child: ClipRRect(
+          borderRadius: borderRadius,
+          child: Container(
+            key: ValueKey(
+              'calendar_span_${sc.id}_${Schedule.dateKey(weekStart)}_${seg.startCol}_${seg.endCol}',
+            ),
+            height: badgeHeight,
+            color: badgeColor.withValues(alpha: isAllOutside ? 0.09 : 0.17),
+            child: Row(
+              children: [
+                if (!seg.continuesFromPrevWeek)
+                  Container(
+                    width: 2.5,
+                    height: badgeHeight,
+                    color: badgeColor.withValues(alpha: isAllOutside ? 0.55 : 1.0),
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                    child: Text(
+                      sc.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textScaler: TextScaler.noScaling,
+                      style: TextStyle(
+                        fontSize: 8.5,
+                        height: 1.1,
+                        fontWeight: FontWeight.w700,
+                        color: isAllOutside
+                            ? badgeColor.withValues(alpha: 0.55)
+                            : badgeColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
 
   double _targetHeightForStage(_CalendarHeightStage stage, double maxHeight) {
     switch (stage) {
@@ -1690,6 +2129,19 @@ class _CalendarScreenState extends State<CalendarScreen>
       situationByName.putIfAbsent(s.name.trim(), () => s);
       situationByTag.putIfAbsent(s.tag.trim(), () => s);
     }
+    final filteredSchedules = activeTagFilters.isEmpty
+        ? activeSchedules
+        : activeSchedules.where((sc) {
+            final scTags = sc.tags.isNotEmpty
+                ? sc.tags
+                : (sc.tag.trim().isNotEmpty
+                    ? <String>[sc.tag.trim()]
+                    : <String>[]);
+            return scTags.any((t) => activeTagFilters.contains(t.trim()));
+          }).toList();
+    final visibleTodos = _showTodosInCalendar ? activeTodos : const <TodoItem>[];
+    final weekLayoutCache = <String, CalendarWeekLayout>{};
+    final weekHolidayCache = <String, bool>{};
     final daySchedules = _getSchedulesForDayFrom(
       _selectedDay,
       activeSchedules,
@@ -1879,6 +2331,39 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   ),
                                 ),
                         ),
+                        if (!_isSearching)
+                          IconButton(
+                            tooltip: '일정 검색',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.search,
+                              size: 20,
+                              color: palette.inkPrimary,
+                            ),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _isSearching = true);
+                            },
+                          ),
+                        // 옵션 B: 구글 캘린더 연동 시 화면 상단 내부 동기화(🔄) 버튼 표시
+                        if (showSyncButton)
+                          IconButton(
+                            tooltip: 'Google 캘린더 동기화',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: isSyncing ? null : _triggerCalendarSync,
+                            icon: isSyncing
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : Icon(
+                                    Icons.sync,
+                                    size: 20,
+                                    color: scheme.primary,
+                                  ),
+                          ),
                         if (!_isSearching) ...[
                           const SizedBox(width: 4),
                           Material(
@@ -1915,39 +2400,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                               ),
                             ),
                           ),
-                          IconButton(
-                            tooltip: '일정 검색',
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              Icons.search,
-                              size: 20,
-                              color: palette.inkPrimary,
-                            ),
-                            onPressed: () {
-                              HapticFeedback.selectionClick();
-                              setState(() => _isSearching = true);
-                            },
-                          ),
                         ],
-                        // 옵션 B: 구글 캘린더 연동 시 화면 상단 내부 동기화(🔄) 버튼 표시
-                        if (showSyncButton)
-                          IconButton(
-                            tooltip: 'Google 캘린더 동기화',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: isSyncing ? null : _triggerCalendarSync,
-                            icon: isSyncing
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2),
-                                  )
-                                : Icon(
-                                    Icons.sync,
-                                    size: 20,
-                                    color: scheme.primary,
-                                  ),
-                          ),
                       ],
                     ),
                   ),
@@ -1964,7 +2417,9 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   leading: const Icon(Icons.event_note),
                                   title: Text(sc.title),
                                   subtitle: Text(
-                                    '${Schedule.dateKey(sc.date)} (${sc.timeDisplayText})  ${sc.tags.map((t) => '#$t').join(' ')}',
+                                    sc.isMultiDay
+                                        ? '${sc.rangeDisplayTextForDay(sc.date)}  ${sc.tags.map((t) => '#$t').join(' ')}'
+                                        : '${Schedule.dateKey(sc.date)} (${sc.timeDisplayText})  ${sc.tags.map((t) => '#$t').join(' ')}',
                                   ),
                                   onTap: () {
                                     HapticFeedback.selectionClick();
@@ -2045,7 +2500,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                           headerPadding: EdgeInsets.symmetric(vertical: 4.0),
                         ),
                         calendarStyle: const CalendarStyle(
-                          canMarkersOverflow: false,
+                          canMarkersOverflow: true,
                         ),
                         onDaySelected: (selectedDay, focusedDay) {
                           HapticFeedback.selectionClick();
@@ -2072,11 +2527,12 @@ class _CalendarScreenState extends State<CalendarScreen>
                               day,
                               focusedDay,
                               scheme,
-                              activeSchedules: activeSchedules,
-                              activeTodos: activeTodos,
-                              activeTagFilters: activeTagFilters,
+                              filteredSchedules: filteredSchedules,
+                              activeTodos: visibleTodos,
                               situationByName: situationByName,
                               situationByTag: situationByTag,
+                              weekLayoutCache: weekLayoutCache,
+                              weekHolidayCache: weekHolidayCache,
                             );
                           },
                         ),
@@ -2267,6 +2723,13 @@ class _CalendarScreenState extends State<CalendarScreen>
                                     ),
                                   ),
                                 ...daySchedules.map((sc) {
+                                      final occStart =
+                                          sc.occurrenceStartOn(_selectedDay) ??
+                                              sc.normalizedStartDate;
+                                      final occEnd = Schedule.addCalendarDays(
+                                        occStart,
+                                        sc.durationDays,
+                                      );
                                       final linkedSituation =
                                           _findSituationForSchedule(sc);
                                       final color = linkedSituation?.color ??
@@ -2295,7 +2758,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                         children: [
                                           Dismissible(
                                             key: ValueKey(
-                                                'sched_${sc.id}_${_selectedDay.day}'),
+                                                'sched_${sc.id}_${Schedule.dateKey(occStart)}'),
                                             direction:
                                                 DismissDirection.endToStart,
                                             confirmDismiss: (_) async {
@@ -2370,9 +2833,11 @@ class _CalendarScreenState extends State<CalendarScreen>
                                                                 .start,
                                                         children: [
                                                           Text(
-                                                            sc.isAllDay
-                                                                ? '종일'
-                                                                : sc.time,
+                                                            sc.isMultiDay
+                                                                ? '${occStart.month}/${occStart.day}'
+                                                                : (sc.isAllDay
+                                                                    ? '종일'
+                                                                    : sc.time),
                                                             maxLines: 1,
                                                             style: TextStyle(
                                                               fontSize: 12,
@@ -2383,7 +2848,17 @@ class _CalendarScreenState extends State<CalendarScreen>
                                                                   .inkPrimary,
                                                             ),
                                                           ),
-                                                          if (!sc.isAllDay &&
+                                                          if (sc.isMultiDay)
+                                                            Text(
+                                                              '~${occEnd.month}/${occEnd.day}',
+                                                              maxLines: 1,
+                                                              style: TextStyle(
+                                                                fontSize: 10.5,
+                                                                color: palette
+                                                                    .inkMuted,
+                                                              ),
+                                                            )
+                                                          else if (!sc.isAllDay &&
                                                               sc.hasEndTime)
                                                             Text(
                                                               sc.endTime!,
@@ -2442,6 +2917,42 @@ class _CalendarScreenState extends State<CalendarScreen>
                                                 crossAxisAlignment:
                                                     CrossAxisAlignment.start,
                                                 children: [
+                                                  if (sc.isMultiDay) ...[
+                                                    const SizedBox(height: 2),
+                                                    Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Icon(
+                                                          Icons
+                                                              .date_range_outlined,
+                                                          size: 12,
+                                                          color: palette
+                                                              .inkSecondary,
+                                                        ),
+                                                        const SizedBox(
+                                                            width: 4),
+                                                        Flexible(
+                                                          child: Text(
+                                                            sc.rangeDisplayTextForDay(
+                                                                _selectedDay),
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 11.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w500,
+                                                              color: palette
+                                                                  .inkSecondary,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ],
                                                   if (sc.tags.isNotEmpty ||
                                                       sc.isRepeating ||
                                                       sc.hasPrepTime) ...[

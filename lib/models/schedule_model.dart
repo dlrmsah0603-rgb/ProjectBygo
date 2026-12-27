@@ -31,6 +31,7 @@ class Schedule {
 
   String id;
   DateTime date; // 단일 일정 날짜 또는 반복 일정 시작일
+  DateTime? endDate; // 첫 회차의 포함 종료 날짜 (null이면 단일 일정)
   String title;
   String time; // "HH:mm" 형식 (예: "09:00")
   String? endTime; // 종료 시각 "HH:mm" 형식 (선택)
@@ -58,6 +59,7 @@ class Schedule {
   Schedule({
     required this.id,
     required this.date,
+    DateTime? endDate,
     required this.title,
     required this.time,
     this.endTime,
@@ -92,6 +94,13 @@ class Schedule {
             : <String>[],
         checkedItemIdsByDate = _cloneCheckedMap(checkedItemIdsByDate),
         lastEditedTime = lastEditedTime ?? DateTime.now() {
+    final normStart = DateTime(date.year, date.month, date.day);
+    if (endDate != null) {
+      final normEnd = DateTime(endDate.year, endDate.month, endDate.day);
+      this.endDate = normEnd.isAfter(normStart) ? normEnd : null;
+    } else {
+      this.endDate = null;
+    }
     // 하위 호환: 요일 리스트만 넘어오고 repeatType이 none인 경우 weekly로 자동 보정
     if (repeatType == ScheduleRepeatType.none &&
         this.repeatWeekdays.isNotEmpty) {
@@ -130,8 +139,12 @@ class Schedule {
     };
   }
 
+  String checklistDateKeyFor(DateTime day) {
+    return dateKey(occurrenceStartOn(day) ?? day);
+  }
+
   Set<String> checkedItemIdsForDate(DateTime day) {
-    final list = checkedItemIdsByDate[dateKey(day)];
+    final list = checkedItemIdsByDate[checklistDateKeyFor(day)];
     if (list == null || list.isEmpty) return <String>{};
     return list.toSet();
   }
@@ -141,7 +154,7 @@ class Schedule {
   }
 
   void setChecklistItemChecked(DateTime day, String itemId, bool checked) {
-    final key = dateKey(day);
+    final key = checklistDateKeyFor(day);
     final nextSet = checkedItemIdsForDate(day);
     if (checked) {
       nextSet.add(itemId);
@@ -160,7 +173,7 @@ class Schedule {
     Iterable<String> itemIds,
     bool checked,
   ) {
-    final key = dateKey(day);
+    final key = checklistDateKeyFor(day);
     if (!checked) {
       checkedItemIdsByDate.remove(key);
       return;
@@ -197,14 +210,57 @@ class Schedule {
         checkedCountForDate(day, validSet) == validSet.length;
   }
 
+  static DateTime addCalendarDays(DateTime day, int days) {
+    return DateTime(day.year, day.month, day.day + days);
+  }
+
+  static int calendarDayDiff(DateTime start, DateTime end) {
+    final s = DateTime.utc(start.year, start.month, start.day);
+    final e = DateTime.utc(end.year, end.month, end.day);
+    return e.difference(s).inDays;
+  }
+
+  DateTime get normalizedStartDate => DateTime(date.year, date.month, date.day);
+
+  DateTime? get normalizedEndDate {
+    if (endDate == null) return null;
+    final normStart = normalizedStartDate;
+    final normEnd = DateTime(endDate!.year, endDate!.month, endDate!.day);
+    return normEnd.isAfter(normStart) ? normEnd : null;
+  }
+
+  int get durationDays {
+    final normEnd = normalizedEndDate;
+    if (normEnd == null) return 0;
+    return calendarDayDiff(normalizedStartDate, normEnd);
+  }
+
+  bool get isMultiDay => durationDays > 0;
+
   bool get hasPrepTime =>
       !isAllDay && prepMinutesBefore != null && prepMinutesBefore! > 0;
 
   bool get hasEndTime =>
       !isAllDay && endTime != null && endTime!.trim().isNotEmpty;
 
-  String get timeDisplayText =>
-      isAllDay ? '종일' : (hasEndTime ? '$time ~ $endTime' : time);
+  String rangeDisplayTextForDay(DateTime day) {
+    if (!isMultiDay) {
+      return isAllDay ? '종일' : (hasEndTime ? '$time ~ $endTime' : time);
+    }
+    final occStart = occurrenceStartOn(day) ?? normalizedStartDate;
+    final occEnd = addCalendarDays(occStart, durationDays);
+    if (isAllDay) {
+      return '${occStart.month}/${occStart.day} ~ ${occEnd.month}/${occEnd.day} 종일';
+    }
+    if (hasEndTime) {
+      return '${occStart.month}/${occStart.day} $time ~ ${occEnd.month}/${occEnd.day} $endTime';
+    }
+    return '${occStart.month}/${occStart.day} $time ~ ${occEnd.month}/${occEnd.day}';
+  }
+
+  String get timeDisplayText => isMultiDay
+      ? rangeDisplayTextForDay(date)
+      : (isAllDay ? '종일' : (hasEndTime ? '$time ~ $endTime' : time));
 
   void markUpdated() {
     lastEditedTime = DateTime.now();
@@ -226,6 +282,8 @@ class Schedule {
   Schedule copyWith({
     String? id,
     DateTime? date,
+    DateTime? endDate,
+    bool clearEndDate = false,
     String? title,
     String? time,
     String? endTime,
@@ -266,6 +324,7 @@ class Schedule {
     return Schedule(
       id: id ?? this.id,
       date: date ?? this.date,
+      endDate: clearEndDate ? null : (endDate ?? this.endDate),
       title: title ?? this.title,
       time: time ?? this.time,
       endTime: clearEndTime ? null : (endTime ?? this.endTime),
@@ -308,7 +367,7 @@ class Schedule {
 
   DateTime scheduledDateTimeOn(DateTime day) => scheduleDateTimeForDay(day);
 
-  /// 특정 날짜(day)에 이 일정의 종료 시각(DateTime) 반환 (자정 넘김 보정 포함)
+  /// 특정 회차 시작일(day) 기준 종료 시각(DateTime) 반환 (단일 일정 자정 넘김 보정 포함)
   DateTime? endDateTimeForDay(DateTime day) {
     if (!hasEndTime) return null;
     final parts = endTime!.trim().split(':');
@@ -317,12 +376,15 @@ class Schedule {
     final minute = int.tryParse(parts[1]);
     if (hour == null || minute == null) return null;
     final startDt = scheduleDateTimeForDay(day);
-    final candidate = DateTime(day.year, day.month, day.day, hour, minute);
-    if (candidate.isBefore(startDt)) {
-      return candidate.add(const Duration(days: 1));
-    }
-    if (candidate.isAtSameMomentAs(startDt)) {
-      return startDt.add(const Duration(hours: 1));
+    final endDay = addCalendarDays(day, durationDays);
+    final candidate = DateTime(endDay.year, endDay.month, endDay.day, hour, minute);
+    if (durationDays == 0) {
+      if (candidate.isBefore(startDt)) {
+        return candidate.add(const Duration(days: 1));
+      }
+      if (candidate.isAtSameMomentAs(startDt)) {
+        return startDt.add(const Duration(hours: 1));
+      }
     }
     return candidate;
   }
@@ -411,7 +473,7 @@ class Schedule {
     final tomorrow = today.add(const Duration(days: 1));
 
     for (final candidateDay in [today, tomorrow]) {
-      if (!occursOn(candidateDay)) continue;
+      if (!startsOn(candidateDay)) continue;
       final prepStart = prepDateTimeForDay(candidateDay);
       final schedTime = scheduleDateTimeForDay(candidateDay);
       if (prepStart != null &&
@@ -510,12 +572,12 @@ class Schedule {
     }
   }
 
-  /// 특정 날짜(day)에 이 일정이 발생하는지 O(1)로 판별
-  bool occursOn(DateTime day) {
+  /// 특정 날짜(day)에 이 일정 회차가 '시작'하는지 판별
+  bool startsOn(DateTime day) {
     if (isDeleted) return false;
 
     final normalizedDay = DateTime(day.year, day.month, day.day);
-    final normalizedStart = DateTime(date.year, date.month, date.day);
+    final normalizedStart = normalizedStartDate;
 
     if (excludedDates.contains(dateKey(normalizedDay))) {
       return false;
@@ -554,6 +616,73 @@ class Schedule {
     return true;
   }
 
+  /// 특정 날짜(day)를 덮는 일정 회차의 시작일을 반환 (없으면 null)
+  DateTime? occurrenceStartOn(DateTime day) {
+    if (isDeleted) return null;
+
+    final normDay = DateTime(day.year, day.month, day.day);
+    final normStart = normalizedStartDate;
+    if (normDay.isBefore(normStart)) return null;
+
+    final span = durationDays;
+    if (span == 0) {
+      return startsOn(normDay) ? normDay : null;
+    }
+
+    if (!isRepeating) {
+      if (excludedDates.contains(dateKey(normStart))) return null;
+      final normEnd = addCalendarDays(normStart, span);
+      return normDay.isAfter(normEnd) ? null : normStart;
+    }
+
+    for (int offset = 0; offset <= span; offset++) {
+      final candidate = addCalendarDays(normDay, -offset);
+      if (candidate.isBefore(normStart)) break;
+      if (startsOn(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  /// 특정 날짜(day)에 이 일정이 발생하는지(다중 일 중간/종료일 포함) 판별
+  bool occursOn(DateTime day) => occurrenceStartOn(day) != null;
+
+  /// [rangeStart, rangeEnd] 범위와 교차하는 모든 회차의 시작일 목록 반환
+  List<DateTime> occurrenceStartsIntersecting(
+    DateTime rangeStart,
+    DateTime rangeEnd,
+  ) {
+    if (isDeleted) return const [];
+
+    final normRangeStart =
+        DateTime(rangeStart.year, rangeStart.month, rangeStart.day);
+    final normRangeEnd = DateTime(rangeEnd.year, rangeEnd.month, rangeEnd.day);
+    if (normRangeEnd.isBefore(normRangeStart)) return const [];
+
+    final normStart = normalizedStartDate;
+    final span = durationDays;
+
+    if (!isRepeating) {
+      if (excludedDates.contains(dateKey(normStart))) return const [];
+      final normEnd = addCalendarDays(normStart, span);
+      final intersects =
+          !normEnd.isBefore(normRangeStart) && !normStart.isAfter(normRangeEnd);
+      return intersects ? <DateTime>[normStart] : const [];
+    }
+
+    final earliestCandidate = addCalendarDays(normRangeStart, -span);
+    DateTime cursor = earliestCandidate.isBefore(normStart)
+        ? normStart
+        : earliestCandidate;
+    final results = <DateTime>[];
+    while (!cursor.isAfter(normRangeEnd)) {
+      if (startsOn(cursor)) {
+        results.add(cursor);
+      }
+      cursor = addCalendarDays(cursor, 1);
+    }
+    return results;
+  }
+
   bool isSameDay(DateTime a, DateTime b) {
     return a.year == b.year && a.month == b.month && a.day == b.day;
   }
@@ -561,6 +690,7 @@ class Schedule {
   Map<String, dynamic> toJson() => {
         'id': id,
         'date': date.toIso8601String(),
+        'endDate': normalizedEndDate?.toIso8601String(),
         'title': title,
         'name': title,
         'time': time,
@@ -645,6 +775,16 @@ class Schedule {
         ? (DateTime.tryParse(json['date'] as String) ?? DateTime.now())
         : DateTime.now();
     final normalizedDate = DateTime(rawDate.year, rawDate.month, rawDate.day);
+    DateTime? parsedEndDate;
+    if (json['endDate'] != null) {
+      final rawEnd = DateTime.tryParse(json['endDate'] as String);
+      if (rawEnd != null) {
+        final normEnd = DateTime(rawEnd.year, rawEnd.month, rawEnd.day);
+        if (normEnd.isAfter(normalizedDate)) {
+          parsedEndDate = normEnd;
+        }
+      }
+    }
     final rawLastEdited = json['lastEditedTime'] != null
         ? (DateTime.tryParse(json['lastEditedTime'] as String) ??
             DateTime.now())
@@ -654,6 +794,7 @@ class Schedule {
       id: (json['id'] as String?) ??
           DateTime.now().microsecondsSinceEpoch.toString(),
       date: normalizedDate,
+      endDate: parsedEndDate,
       title: (json['title'] as String?) ?? (json['name'] as String?) ?? '',
       time: (json['time'] as String?) ?? '09:00',
       endTime: json['endTime'] as String?,
