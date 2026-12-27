@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:projectbygo/models/schedule_model.dart';
 import 'package:projectbygo/models/todo_model.dart';
+import 'package:projectbygo/services/app_diagnostic_logger.dart';
 import 'package:projectbygo/services/google_sync_service.dart';
 
 http.Response _jsonResponse(Object body, {int statusCode = 200}) {
@@ -440,6 +441,144 @@ void main() {
       expect(merged.checkedItemIdsByDate, {
         '2026-12-22': ['w1', 'w2'],
       });
+    });
+  });
+
+  group('GoogleSyncService diagnostic logging & anomaly guards', () {
+    setUp(() {
+      AppDiagnosticLogger.instance.clear();
+    });
+
+    test('records failing calendar upload in AppDiagnosticLogger with status, id, and title', () async {
+      final local = Schedule(
+        id: 'local_fail',
+        date: DateTime(2026, 12, 27),
+        title: '업로드 실패 테스트 일정',
+        time: '10:00',
+        googleEventId: 'ev_fail_1',
+        lastEditedTime: DateTime(2026, 12, 27, 12, 0),
+      );
+
+      final mockClient = MockClient((request) async {
+        if (request.method == 'GET') {
+          return _jsonResponse({
+            'items': [
+              {
+                'id': 'ev_fail_1',
+                'summary': '업로드 실패 테스트 일정',
+                'status': 'confirmed',
+                'updated': '2026-12-26T00:00:00.000Z',
+                'start': {'dateTime': '2026-12-27T01:00:00.000Z'},
+                'end': {'dateTime': '2026-12-27T02:00:00.000Z'},
+              },
+            ],
+          });
+        }
+        if (request.method == 'PUT' || request.method == 'PATCH') {
+          return _googleErrorResponse(400, 'Bad Request');
+        }
+        return _googleErrorResponse(404, 'Unexpected');
+      });
+
+      final result = await service.syncSchedules(
+        localSchedules: [local],
+        situations: const [],
+        clientOverride: mockClient,
+        timeZoneOverride: 'Asia/Seoul',
+      );
+
+      expect(result.failedUploadCount, 1);
+      final logs = AppDiagnosticLogger.instance.snapshot();
+      expect(logs, hasLength(1));
+      expect(logs.first['source'], 'GoogleSync.Calendar.patch');
+      expect(logs.first['message'], contains('status=400'));
+      expect(logs.first['message'], contains('id=ev_fail_1'));
+      expect(logs.first['message'], contains('업로드 실패 테스트 일정'));
+    });
+
+    test('skips remote update/patch for read-only birthday events without failing upload', () async {
+      bool writeAttempted = false;
+      final local = Schedule(
+        id: 'local_bday',
+        date: DateTime(1965, 6, 3),
+        title: '생일 축하합니다!',
+        time: '09:00',
+        repeatType: ScheduleRepeatType.yearly,
+        googleEventId: 'n0i4clho56jlvsvp58pqmj7rts',
+        lastEditedTime: DateTime(2026, 12, 27, 12, 0),
+      );
+
+      final mockClient = MockClient((request) async {
+        if (request.method == 'GET') {
+          return _jsonResponse({
+            'items': [
+              {
+                'id': 'n0i4clho56jlvsvp58pqmj7rts',
+                'summary': '생일 축하합니다!',
+                'eventType': 'birthday',
+                'status': 'confirmed',
+                'updated': '2020-01-01T00:00:00.000Z',
+                'start': {'date': '1965-06-03'},
+                'end': {'date': '1965-06-04'},
+                'recurrence': ['RRULE:FREQ=YEARLY'],
+              },
+            ],
+          });
+        }
+        if (request.method == 'PUT' ||
+            request.method == 'PATCH' ||
+            request.method == 'DELETE') {
+          writeAttempted = true;
+          return _googleErrorResponse(403, 'Forbidden');
+        }
+        return _googleErrorResponse(404, 'Unexpected');
+      });
+
+      final result = await service.syncSchedules(
+        localSchedules: [local],
+        situations: const [],
+        clientOverride: mockClient,
+        timeZoneOverride: 'Asia/Seoul',
+      );
+
+      expect(writeAttempted, isFalse);
+      expect(result.failedUploadCount, 0);
+      expect(result.items, hasLength(1));
+      expect(result.items.first.googleEventId, 'n0i4clho56jlvsvp58pqmj7rts');
+      expect(AppDiagnosticLogger.instance.snapshot(), isEmpty);
+    });
+
+    test('does not reuse master bygoId for recurring exception instances', () {
+      final exceptionEvent = cal.Event(
+        id: 'master_id_20260429T073000Z',
+        recurringEventId: 'master_id',
+        summary: '오픈소스SW개론',
+        start: cal.EventDateTime(dateTime: DateTime(2026, 4, 29, 16, 30)),
+        end: cal.EventDateTime(dateTime: DateTime(2026, 4, 29, 18, 0)),
+        extendedProperties: cal.EventExtendedProperties(
+          private: {'bygoId': 'gcal_master_id'},
+        ),
+      );
+
+      final imported = service.googleEventToScheduleForTest(exceptionEvent);
+      expect(imported.id, 'gcal_master_id_20260429T073000Z');
+      expect(imported.id, isNot('gcal_master_id'));
+      expect(imported.googleEventId, 'master_id_20260429T073000Z');
+    });
+
+    test('Schedule.fromJson normalizes UTC Z date string to local calendar date', () {
+      final parsed = Schedule.fromJson({
+        'id': '1793864251564186',
+        'date': '2026-12-04T00:00:00.000Z',
+        'title': '알고리즘및실습',
+        'time': '09:00',
+        'lastEditedTime': '2026-12-04T01:00:00.000Z',
+      });
+
+      expect(parsed.date.isUtc, isFalse);
+      expect(parsed.date, DateTime(2026, 12, 4));
+      expect(parsed.toJson()['date'], '2026-12-04T00:00:00.000');
+      expect(parsed.lastEditedTime.isUtc, isFalse);
     });
   });
 }

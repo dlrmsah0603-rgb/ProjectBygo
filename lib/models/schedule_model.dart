@@ -641,12 +641,19 @@ class Schedule {
       });
     }
 
+    final rawDate = json['date'] != null
+        ? (DateTime.tryParse(json['date'] as String) ?? DateTime.now())
+        : DateTime.now();
+    final normalizedDate = DateTime(rawDate.year, rawDate.month, rawDate.day);
+    final rawLastEdited = json['lastEditedTime'] != null
+        ? (DateTime.tryParse(json['lastEditedTime'] as String) ??
+            DateTime.now())
+        : DateTime.now();
+
     return Schedule(
       id: (json['id'] as String?) ??
           DateTime.now().microsecondsSinceEpoch.toString(),
-      date: json['date'] != null
-          ? (DateTime.tryParse(json['date'] as String) ?? DateTime.now())
-          : DateTime.now(),
+      date: normalizedDate,
       title: (json['title'] as String?) ?? (json['name'] as String?) ?? '',
       time: (json['time'] as String?) ?? '09:00',
       endTime: json['endTime'] as String?,
@@ -668,10 +675,7 @@ class Schedule {
       isAutoRecord: (json['isAutoRecord'] as bool?) ?? false,
       checkedItemIdsByDate: parsedCheckedMap,
       googleEventId: json['googleEventId'] as String?,
-      lastEditedTime: json['lastEditedTime'] != null
-          ? (DateTime.tryParse(json['lastEditedTime'] as String) ??
-              DateTime.now())
-          : DateTime.now(),
+      lastEditedTime: rawLastEdited.isUtc ? rawLastEdited.toLocal() : rawLastEdited,
       isDeleted: (json['isDeleted'] as bool?) ?? false,
     );
   }

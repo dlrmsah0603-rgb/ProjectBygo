@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import '../models/schedule_model.dart';
 import '../models/situation_model.dart';
 import '../models/todo_model.dart';
+import 'app_diagnostic_logger.dart';
 
 class SyncResult<T> {
   final List<T> items;
@@ -295,6 +296,26 @@ class GoogleSyncService {
       final survivors = <Schedule>[];
       final processedGoogleIds = <String>{};
 
+      bool isReadOnlyGoogleEvent(cal.Event event) {
+        final type = event.eventType?.trim();
+        return type != null && type.isNotEmpty && type != 'default';
+      }
+
+      void recordItemError(
+        String source,
+        String? itemId,
+        String title,
+        Object error,
+      ) {
+        final statusPart = error is cal.DetailedApiRequestError
+            ? 'status=${error.status}, '
+            : '';
+        AppDiagnosticLogger.instance.record(
+          source,
+          '${statusPart}id=${itemId ?? "(none)"}, title="$title", error=$error',
+        );
+      }
+
       for (final local in workingList) {
         // 1) 로컬 휴지통(Soft Delete) 항목 처리
         if (local.isDeleted) {
@@ -304,6 +325,12 @@ class GoogleSyncService {
             continue;
           }
           processedGoogleIds.add(gid);
+          final remoteForDelete = remoteMap[gid];
+          if (remoteForDelete != null &&
+              isReadOnlyGoogleEvent(remoteForDelete)) {
+            deleted++;
+            continue;
+          }
           try {
             await calendarApi.events.delete('primary', gid);
             deleted++;
@@ -313,6 +340,12 @@ class GoogleSyncService {
             } else {
               debugPrint(
                 '[GoogleSyncService] delete failed for $gid ("${local.title}"): $deleteErr. Retaining tombstone.',
+              );
+              recordItemError(
+                'GoogleSync.Calendar.delete',
+                gid,
+                local.title,
+                deleteErr,
               );
               survivors.add(local);
               failedDeletes++;
@@ -346,6 +379,12 @@ class GoogleSyncService {
             uploaded++;
           } catch (insertErr) {
             debugPrint('[GoogleSyncService] insert failed for "${local.title}": $insertErr');
+            recordItemError(
+              'GoogleSync.Calendar.insert',
+              local.id,
+              local.title,
+              insertErr,
+            );
             survivors.add(local);
             failedUploads++;
           }
@@ -366,6 +405,14 @@ class GoogleSyncService {
         if (remote == null) {
           // 검색 범위 밖이거나 일시적 조회 누락 시 로컬 일정 안전 보존
           survivors.add(local);
+          continue;
+        }
+
+        // 생일/부재중 등 Google 시스템 생성 특수 이벤트는 읽기 전용으로 취급하여 업로드 실패 방지
+        if (isReadOnlyGoogleEvent(remote)) {
+          survivors.add(
+            _googleEventToSchedule(remote, existingLocal: local),
+          );
           continue;
         }
 
@@ -441,6 +488,12 @@ class GoogleSyncService {
             } catch (patchErr) {
               debugPrint(
                 '[GoogleSyncService] patch also failed for $gid ("${local.title}"): $patchErr. Keeping local safe.',
+              );
+              recordItemError(
+                'GoogleSync.Calendar.patch',
+                gid,
+                local.title,
+                patchErr,
               );
               survivors.add(local);
               failedUploads++;
@@ -864,11 +917,14 @@ class GoogleSyncService {
       prepMins = int.tryParse(privateProps['prepMinutesBefore']!);
     }
 
+    final isRecurringInstance =
+        event.recurringEventId != null && event.recurringEventId!.isNotEmpty;
+    final resolvedLocalId = existingLocal?.id ??
+        (!isRecurringInstance ? privateProps['bygoId'] : null) ??
+        'gcal_${event.id ?? DateTime.now().microsecondsSinceEpoch}';
+
     final baseSchedule = Schedule(
-      id:
-          existingLocal?.id ??
-          privateProps['bygoId'] ??
-          'gcal_${event.id ?? DateTime.now().microsecondsSinceEpoch}',
+      id: resolvedLocalId,
       date: eventDate,
       title: event.summary ?? existingLocal?.title ?? '(제목 없음)',
       time: timeStr,
