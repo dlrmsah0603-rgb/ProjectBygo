@@ -819,13 +819,15 @@ class _SettingsScreenState extends State<SettingsScreen>
       bool? success;
       final fn = widget.onImportBackup!;
 
-      // 0인자 함수(내부에서 FilePicker를 여는 경우)인지 1인자 함수(JSON 문자열을 받는 경우)인지 판별
-      if (fn is Future<bool?> Function() ||
-          fn is Future<bool> Function() ||
-          fn is void Function()) {
-        final res = await Function.apply(fn, const []);
-        success = res is bool ? res : true;
-      } else {
+      // 1인자 함수(JSON 문자열을 받는 경우)를 먼저 판별해 선택적 인자([rawJson])가 0인자로 오판되지 않도록 보장
+      final acceptsJsonArg = fn is Future<bool?> Function(String) ||
+          fn is Future<bool> Function(String) ||
+          fn is bool? Function(String) ||
+          fn is bool Function(String) ||
+          fn is Future<void> Function(String) ||
+          fn is void Function(String);
+
+      if (acceptsJsonArg) {
         final picked = await FilePicker.platform.pickFiles(
           dialogTitle: '복원할 Bygo 백업(.json) 파일 선택',
           type: FileType.custom,
@@ -844,6 +846,10 @@ class _SettingsScreenState extends State<SettingsScreen>
           return;
         }
         final res = await Function.apply(fn, [rawJson]);
+        success = res is bool ? res : (res != null);
+      } else {
+        final res = await Function.apply(fn, const []);
+        if (res == null && fn is! void Function()) return;
         success = res is bool ? res : true;
       }
 

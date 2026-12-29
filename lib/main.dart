@@ -330,8 +330,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                 }
               },
               onExportBackup: () => _storage.exportBackupJson(),
-              onImportBackup: ([rawJson]) async {
-                if (rawJson == null) return null;
+              onImportBackup: (String rawJson) async {
                 final ok = await _storage.importBackupJson(rawJson);
                 if (ok) {
                   await _loadInitialData();
