@@ -23,6 +23,10 @@ class CalendarScreen extends StatefulWidget {
   final String searchQuery;
   final VoidCallback? onCloseSearch;
   final VoidCallback? onDismissTips;
+  final String? initialHeightStage;
+  final List<String>? initialSelectedTags;
+  final bool? initialShowTodos;
+  final bool hasInitialViewState;
   final bool? isGoogleCalendarSynced;
   final bool isSyncingCalendar;
   final VoidCallback? onSyncGoogleCalendar;
@@ -44,6 +48,10 @@ class CalendarScreen extends StatefulWidget {
     this.searchQuery = '',
     this.onCloseSearch,
     this.onDismissTips,
+    this.initialHeightStage,
+    this.initialSelectedTags,
+    this.initialShowTodos,
+    this.hasInitialViewState = false,
     this.isGoogleCalendarSynced,
     this.isSyncingCalendar = false,
     this.onSyncGoogleCalendar,
@@ -74,20 +82,71 @@ class _CalendarScreenState extends State<CalendarScreen>
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
   _CalendarHeightStage _heightStage = _CalendarHeightStage.month;
-  double? _dragHeightOverride;
+  final ValueNotifier<double?> _dragHeightNotifier = ValueNotifier<double?>(null);
   double? _dragStartHeight;
 
   final Set<String> _selectedTags = <String>{};
   bool _showTodosInCalendar = true;
+
+  // Derived data & weekly layout memoization caches (invalidated only on data/filter change)
+  int _dataVersion = 0;
+  int _cachedDataVersion = -1;
+  List<Schedule> _cachedActiveSchedules = const [];
+  List<TodoItem> _cachedActiveTodos = const [];
+  List<String> _cachedAllTags = const [];
+  Set<String> _cachedActiveTagFilters = const {};
+  Map<String, Situation> _cachedSituationByName = const {};
+  Map<String, Situation> _cachedSituationByTag = const {};
+  List<Schedule> _cachedFilteredSchedules = const [];
+  List<TodoItem> _cachedVisibleTodos = const [];
+  final Map<String, CalendarWeekLayout> _weekLayoutCache = {};
+  final Map<String, bool> _weekHolidayCache = {};
+
+  void _invalidateDerivedData() {
+    _dataVersion++;
+  }
+
+  void _ensureDerivedData() {
+    if (_cachedDataVersion == _dataVersion) return;
+    _cachedDataVersion = _dataVersion;
+    _cachedActiveSchedules =
+        widget.schedules.where((s) => !s.isDeleted).toList();
+    _cachedActiveTodos = widget.todos.where((t) => !t.isDeleted).toList();
+    _cachedAllTags = _allTagsFrom(_cachedActiveSchedules);
+    _cachedActiveTagFilters =
+        _selectedTags.where((t) => _cachedAllTags.contains(t)).toSet();
+
+    final sitByName = <String, Situation>{};
+    final sitByTag = <String, Situation>{};
+    for (final s in widget.situations) {
+      sitByName.putIfAbsent(s.name.trim(), () => s);
+      sitByTag.putIfAbsent(s.tag.trim(), () => s);
+    }
+    _cachedSituationByName = sitByName;
+    _cachedSituationByTag = sitByTag;
+
+    _cachedFilteredSchedules = _cachedActiveTagFilters.isEmpty
+        ? _cachedActiveSchedules
+        : _cachedActiveSchedules.where((sc) {
+            final scTags = sc.tags.isNotEmpty
+                ? sc.tags
+                : (sc.tag.trim().isNotEmpty
+                    ? <String>[sc.tag.trim()]
+                    : <String>[]);
+            return scTags.any((t) => _cachedActiveTagFilters.contains(t.trim()));
+          }).toList();
+    _cachedVisibleTodos =
+        _showTodosInCalendar ? _cachedActiveTodos : const <TodoItem>[];
+
+    _weekLayoutCache.clear();
+    _weekHolidayCache.clear();
+  }
 
   @override
   bool get wantKeepAlive => true;
 
   List<Schedule> get _activeSchedules =>
       widget.schedules.where((s) => !s.isDeleted).toList();
-
-  List<TodoItem> get _activeTodos =>
-      widget.todos.where((t) => !t.isDeleted).toList();
 
   void _deleteTodo(TodoItem todo) {
     final snapshot = widget.todos
@@ -107,6 +166,7 @@ class _CalendarScreenState extends State<CalendarScreen>
       } else {
         widget.todos.removeWhere((t) => t.id == todo.id);
       }
+      _invalidateDerivedData();
     });
     widget.onTodosChanged?.call(widget.todos);
 
@@ -123,6 +183,7 @@ class _CalendarScreenState extends State<CalendarScreen>
               widget.todos
                 ..clear()
                 ..addAll(snapshot);
+              _invalidateDerivedData();
             });
             widget.onTodosChanged?.call(widget.todos);
           },
@@ -141,7 +202,45 @@ class _CalendarScreenState extends State<CalendarScreen>
       _focusedDay = normalized;
       _selectedDay = normalized;
     }
-    _restoreCalendarViewState();
+    if (widget.hasInitialViewState) {
+      final savedStage = widget.initialHeightStage;
+      if (savedStage != null) {
+        for (final stage in _CalendarHeightStage.values) {
+          if (stage.name == savedStage) {
+            _heightStage = stage;
+            break;
+          }
+        }
+      }
+      if (widget.initialSelectedTags != null) {
+        _selectedTags
+          ..clear()
+          ..addAll(widget.initialSelectedTags!);
+      }
+      if (widget.initialShowTodos != null) {
+        _showTodosInCalendar = widget.initialShowTodos!;
+      }
+    } else {
+      _restoreCalendarViewState();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CalendarScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.schedules, oldWidget.schedules) ||
+        !identical(widget.todos, oldWidget.todos) ||
+        !identical(widget.situations, oldWidget.situations) ||
+        widget.showHolidays != oldWidget.showHolidays ||
+        !identical(widget.tagOrder, oldWidget.tagOrder)) {
+      _invalidateDerivedData();
+    }
+  }
+
+  @override
+  void dispose() {
+    _dragHeightNotifier.dispose();
+    super.dispose();
   }
 
   Future<void> _restoreCalendarViewState() async {
@@ -162,6 +261,7 @@ class _CalendarScreenState extends State<CalendarScreen>
         ..clear()
         ..addAll(savedTags);
       _showTodosInCalendar = savedShowTodos;
+      _invalidateDerivedData();
     });
   }
 
@@ -274,7 +374,7 @@ class _CalendarScreenState extends State<CalendarScreen>
   }
 
   void _notifySchedules() {
-    setState(() {});
+    setState(_invalidateDerivedData);
     widget.onSchedulesChanged(widget.schedules);
   }
 
@@ -312,6 +412,7 @@ class _CalendarScreenState extends State<CalendarScreen>
               widget.schedules
                 ..clear()
                 ..addAll(snapshot);
+              _invalidateDerivedData();
             });
             widget.onSchedulesChanged(widget.schedules);
           },
@@ -1730,13 +1831,13 @@ class _CalendarScreenState extends State<CalendarScreen>
             .toList();
 
         if (endingBars.isEmpty) {
-          return cellDecoration;
+          return RepaintBoundary(child: cellDecoration);
         }
 
         return Stack(
           clipBehavior: Clip.none,
           children: [
-            Positioned.fill(child: cellDecoration),
+            Positioned.fill(child: RepaintBoundary(child: cellDecoration)),
             ...endingBars.map(
               (placed) => _buildSpanningBarOverlay(
                 placed: placed,
@@ -2217,30 +2318,17 @@ class _CalendarScreenState extends State<CalendarScreen>
     super.build(context);
     final scheme = Theme.of(context).colorScheme;
     final palette = context.bygoPalette;
-    final activeSchedules = _activeSchedules;
-    final activeTodos = _activeTodos;
-    final allTags = _allTagsFrom(activeSchedules);
-    final activeTagFilters =
-        _selectedTags.where((t) => allTags.contains(t)).toSet();
-    final situationByName = <String, Situation>{};
-    final situationByTag = <String, Situation>{};
-    for (final s in widget.situations) {
-      situationByName.putIfAbsent(s.name.trim(), () => s);
-      situationByTag.putIfAbsent(s.tag.trim(), () => s);
-    }
-    final filteredSchedules = activeTagFilters.isEmpty
-        ? activeSchedules
-        : activeSchedules.where((sc) {
-            final scTags = sc.tags.isNotEmpty
-                ? sc.tags
-                : (sc.tag.trim().isNotEmpty
-                    ? <String>[sc.tag.trim()]
-                    : <String>[]);
-            return scTags.any((t) => activeTagFilters.contains(t.trim()));
-          }).toList();
-    final visibleTodos = _showTodosInCalendar ? activeTodos : const <TodoItem>[];
-    final weekLayoutCache = <String, CalendarWeekLayout>{};
-    final weekHolidayCache = <String, bool>{};
+    _ensureDerivedData();
+    final activeSchedules = _cachedActiveSchedules;
+    final activeTodos = _cachedActiveTodos;
+    final allTags = _cachedAllTags;
+    final activeTagFilters = _cachedActiveTagFilters;
+    final situationByName = _cachedSituationByName;
+    final situationByTag = _cachedSituationByTag;
+    final filteredSchedules = _cachedFilteredSchedules;
+    final visibleTodos = _cachedVisibleTodos;
+    final weekLayoutCache = _weekLayoutCache;
+    final weekHolidayCache = _weekHolidayCache;
     final daySchedules = _getSchedulesForDayFrom(
       _selectedDay,
       activeSchedules,
@@ -2264,16 +2352,8 @@ class _CalendarScreenState extends State<CalendarScreen>
               _targetHeightForStage(_CalendarHeightStage.twoWeeks, maxH);
           final hMon =
               _targetHeightForStage(_CalendarHeightStage.month, maxH);
-          final calendarHeight = _dragHeightOverride ??
-              _targetHeightForStage(_heightStage, maxH);
+          final stageHeight = _targetHeightForStage(_heightStage, maxH);
           final twoWeeksThreshold = (hTwo + hMon) / 2;
-          final effectiveCalendarFormat = _dragHeightOverride != null
-              ? (_dragHeightOverride! < twoWeeksThreshold
-                  ? CalendarFormat.twoWeeks
-                  : CalendarFormat.month)
-              : (_heightStage == _CalendarHeightStage.twoWeeks
-                  ? CalendarFormat.twoWeeks
-                  : CalendarFormat.month);
 
           return Column(
             children: [
@@ -2310,6 +2390,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   HapticFeedback.selectionClick();
                                   setState(() {
                                     _selectedTags.clear();
+                                    _invalidateDerivedData();
                                   });
                                   _storage.saveCalendarSelectedTags(
                                     const [],
@@ -2347,6 +2428,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   HapticFeedback.selectionClick();
                                   setState(() {
                                     _showTodosInCalendar = sel;
+                                    _invalidateDerivedData();
                                   });
                                   _storage.saveCalendarShowTodos(sel);
                                 },
@@ -2382,6 +2464,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                         } else {
                                           _selectedTags.remove(tag);
                                         }
+                                        _invalidateDerivedData();
                                       });
                                       _storage.saveCalendarSelectedTags(
                                         _selectedTags.toList(),
@@ -2487,82 +2570,96 @@ class _CalendarScreenState extends State<CalendarScreen>
                     onDismiss: widget.onDismissTips,
                   ),
 
-                    // --- 3단계 반응형 높이 조절 달력 ---
-                    AnimatedContainer(
-                      duration: _dragHeightOverride != null
-                          ? Duration.zero
-                          : const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      height: calendarHeight,
-                      child: TableCalendar<Object>(
-                        firstDay: DateTime.utc(2020, 1, 1),
-                        lastDay: DateTime.utc(2035, 12, 31),
-                        focusedDay: _focusedDay,
-                        calendarFormat: effectiveCalendarFormat,
-                        selectedDayPredicate: (day) =>
-                            isSameDay(_selectedDay, day),
-                        shouldFillViewport: true,
-                        formatAnimationDuration:
-                            const Duration(milliseconds: 1),
-                        daysOfWeekHeight: 26.0,
-                        daysOfWeekStyle: DaysOfWeekStyle(
-                          weekdayStyle: TextStyle(
-                            fontSize: 12.0,
-                            height: 1.2,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurfaceVariant,
+                    // --- 3단계 반응형 높이 조절 달력 (드래그 중 국소 리빌드) ---
+                    ValueListenableBuilder<double?>(
+                      valueListenable: _dragHeightNotifier,
+                      builder: (context, dragHeight, _) {
+                        final effectiveHeight = dragHeight ?? stageHeight;
+                        final effectiveFormat = dragHeight != null
+                            ? (dragHeight < twoWeeksThreshold
+                                ? CalendarFormat.twoWeeks
+                                : CalendarFormat.month)
+                            : (_heightStage == _CalendarHeightStage.twoWeeks
+                                ? CalendarFormat.twoWeeks
+                                : CalendarFormat.month);
+                        return AnimatedContainer(
+                          duration: dragHeight != null
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          height: effectiveHeight,
+                          child: TableCalendar<Object>(
+                            firstDay: DateTime.utc(2020, 1, 1),
+                            lastDay: DateTime.utc(2035, 12, 31),
+                            focusedDay: _focusedDay,
+                            calendarFormat: effectiveFormat,
+                            selectedDayPredicate: (day) =>
+                                isSameDay(_selectedDay, day),
+                            shouldFillViewport: true,
+                            formatAnimationDuration:
+                                const Duration(milliseconds: 1),
+                            daysOfWeekHeight: 26.0,
+                            daysOfWeekStyle: DaysOfWeekStyle(
+                              weekdayStyle: TextStyle(
+                                fontSize: 12.0,
+                                height: 1.2,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              weekendStyle: TextStyle(
+                                fontSize: 12.0,
+                                height: 1.2,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurfaceVariant
+                                    .withValues(alpha: 0.78),
+                              ),
+                            ),
+                            headerStyle: const HeaderStyle(
+                              titleCentered: true,
+                              formatButtonVisible: false,
+                              headerPadding:
+                                  EdgeInsets.symmetric(vertical: 4.0),
+                            ),
+                            calendarStyle: const CalendarStyle(
+                              canMarkersOverflow: true,
+                            ),
+                            onDaySelected: (selectedDay, focusedDay) {
+                              HapticFeedback.selectionClick();
+                              setState(() {
+                                _selectedDay = selectedDay;
+                                _focusedDay = focusedDay;
+                              });
+                            },
+                            onDayLongPressed: (selectedDay, focusedDay) {
+                              HapticFeedback.heavyImpact();
+                              setState(() {
+                                _selectedDay = selectedDay;
+                                _focusedDay = focusedDay;
+                              });
+                              _showScheduleDialog(targetDate: selectedDay);
+                            },
+                            onPageChanged: (focusedDay) {
+                              _focusedDay = focusedDay;
+                            },
+                            calendarBuilders: CalendarBuilders<Object>(
+                              prioritizedBuilder: (context, day, focusedDay) {
+                                return _buildCalendarDayCell(
+                                  context,
+                                  day,
+                                  focusedDay,
+                                  scheme,
+                                  filteredSchedules: filteredSchedules,
+                                  activeTodos: visibleTodos,
+                                  situationByName: situationByName,
+                                  situationByTag: situationByTag,
+                                  weekLayoutCache: weekLayoutCache,
+                                  weekHolidayCache: weekHolidayCache,
+                                );
+                              },
+                            ),
                           ),
-                          weekendStyle: TextStyle(
-                            fontSize: 12.0,
-                            height: 1.2,
-                            fontWeight: FontWeight.w600,
-                            color:
-                                scheme.onSurfaceVariant.withValues(alpha: 0.78),
-                          ),
-                        ),
-                        headerStyle: const HeaderStyle(
-                          titleCentered: true,
-                          formatButtonVisible: false,
-                          headerPadding: EdgeInsets.symmetric(vertical: 4.0),
-                        ),
-                        calendarStyle: const CalendarStyle(
-                          canMarkersOverflow: true,
-                        ),
-                        onDaySelected: (selectedDay, focusedDay) {
-                          HapticFeedback.selectionClick();
-                          setState(() {
-                            _selectedDay = selectedDay;
-                            _focusedDay = focusedDay;
-                          });
-                        },
-                        onDayLongPressed: (selectedDay, focusedDay) {
-                          HapticFeedback.heavyImpact();
-                          setState(() {
-                            _selectedDay = selectedDay;
-                            _focusedDay = focusedDay;
-                          });
-                          _showScheduleDialog(targetDate: selectedDay);
-                        },
-                        onPageChanged: (focusedDay) {
-                          _focusedDay = focusedDay;
-                        },
-                        calendarBuilders: CalendarBuilders<Object>(
-                          prioritizedBuilder: (context, day, focusedDay) {
-                            return _buildCalendarDayCell(
-                              context,
-                              day,
-                              focusedDay,
-                              scheme,
-                              filteredSchedules: filteredSchedules,
-                              activeTodos: visibleTodos,
-                              situationByName: situationByName,
-                              situationByTag: situationByTag,
-                              weekLayoutCache: weekLayoutCache,
-                              weekHolidayCache: weekHolidayCache,
-                            );
-                          },
-                        ),
-                      ),
+                        );
+                      },
                     ),
 
                     // --- 3단계 자석 스냅 드래그 영역 (핸들 바 + 선택 날짜 헤더 통합) ---
@@ -2570,28 +2667,27 @@ class _CalendarScreenState extends State<CalendarScreen>
                       key: const ValueKey('calendar_drag_handle'),
                       behavior: HitTestBehavior.opaque,
                       onVerticalDragStart: (_) {
-                        _dragStartHeight = _dragHeightOverride ?? calendarHeight;
+                        _dragStartHeight =
+                            _dragHeightNotifier.value ?? stageHeight;
                       },
                       onVerticalDragUpdate: (details) {
-                        setState(() {
-                          final maxSafe = _maxSafeCalendarHeight(maxH);
-                          final upperDrag = (maxH * 0.78).clamp(80.0, maxSafe);
-                          final lowerDrag = 170.0 < upperDrag ? 170.0 : upperDrag;
-                          _dragHeightOverride =
-                              (calendarHeight + details.delta.dy)
-                                  .clamp(lowerDrag, upperDrag);
-                        });
+                        final maxSafe = _maxSafeCalendarHeight(maxH);
+                        final upperDrag = (maxH * 0.78).clamp(80.0, maxSafe);
+                        final lowerDrag = 170.0 < upperDrag ? 170.0 : upperDrag;
+                        final current =
+                            _dragHeightNotifier.value ?? stageHeight;
+                        _dragHeightNotifier.value =
+                            (current + details.delta.dy)
+                                .clamp(lowerDrag, upperDrag);
                       },
                       onVerticalDragCancel: () {
-                        setState(() {
-                          _dragHeightOverride = null;
-                          _dragStartHeight = null;
-                        });
+                        _dragStartHeight = null;
+                        _dragHeightNotifier.value = null;
                       },
                       onVerticalDragEnd: (details) {
-                        final current = _dragHeightOverride ?? calendarHeight;
-                        final startHeight = _dragStartHeight ??
-                            _targetHeightForStage(_heightStage, maxH);
+                        final current =
+                            _dragHeightNotifier.value ?? stageHeight;
+                        final startHeight = _dragStartHeight ?? stageHeight;
                         final delta = current - startHeight;
                         final velocity = details.primaryVelocity ?? 0.0;
 
@@ -2643,15 +2739,16 @@ class _CalendarScreenState extends State<CalendarScreen>
                           nextStage = nearestStage();
                         }
 
-                        if (nextStage != _heightStage) {
+                        final stageChanged = nextStage != _heightStage;
+                        if (stageChanged) {
                           HapticFeedback.selectionClick();
                         }
-                        setState(() {
-                          _dragHeightOverride = null;
-                          _dragStartHeight = null;
-                          _heightStage = nextStage;
-                        });
-                        _storage.saveCalendarHeightStage(_heightStage.name);
+                        _dragStartHeight = null;
+                        _dragHeightNotifier.value = null;
+                        if (stageChanged) {
+                          setState(() => _heightStage = nextStage);
+                          _storage.saveCalendarHeightStage(_heightStage.name);
+                        }
                       },
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -3282,6 +3379,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                                     val ?? false,
                                                     DateTime.now(),
                                                   );
+                                                  _invalidateDerivedData();
                                                 });
                                                 widget.onTodosChanged
                                                     ?.call(widget.todos);

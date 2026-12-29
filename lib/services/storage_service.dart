@@ -57,6 +57,9 @@ class StartupDataSnapshot {
   final String dailyResetTime;
   final String? lastDailyResetKey;
   final bool onboardingCompleted;
+  final String? calendarHeightStage;
+  final List<String> calendarSelectedTags;
+  final bool calendarShowTodos;
   final bool storageUnavailable;
 
   const StartupDataSnapshot({
@@ -75,6 +78,9 @@ class StartupDataSnapshot {
     required this.dailyResetTime,
     required this.lastDailyResetKey,
     this.onboardingCompleted = true,
+    this.calendarHeightStage,
+    this.calendarSelectedTags = const <String>[],
+    this.calendarShowTodos = true,
     this.storageUnavailable = false,
   });
 }
@@ -356,6 +362,9 @@ class StorageService {
       String dailyResetTime = '00:00';
       String? lastDailyResetKey;
       bool onboardingCompleted = false;
+      String? calendarHeightStage;
+      List<String> calendarSelectedTags = const <String>[];
+      bool calendarShowTodos = true;
 
       try {
         showTips = prefs.getBool(_keyShowTips) ?? true;
@@ -385,6 +394,16 @@ class StorageService {
       try {
         onboardingCompleted = prefs.getBool(_keyOnboardingCompleted) ?? false;
       } catch (_) {}
+      try {
+        calendarHeightStage = prefs.getString(_keyCalendarHeightStage);
+      } catch (_) {}
+      try {
+        calendarSelectedTags =
+            prefs.getStringList(_keyCalendarSelectedTags) ?? const <String>[];
+      } catch (_) {}
+      try {
+        calendarShowTodos = prefs.getBool(_keyCalendarShowTodos) ?? true;
+      } catch (_) {}
 
       return StartupDataSnapshot(
         prefs: prefs,
@@ -402,6 +421,9 @@ class StorageService {
         dailyResetTime: dailyResetTime,
         lastDailyResetKey: lastDailyResetKey,
         onboardingCompleted: onboardingCompleted,
+        calendarHeightStage: calendarHeightStage,
+        calendarSelectedTags: calendarSelectedTags,
+        calendarShowTodos: calendarShowTodos,
         storageUnavailable: false,
       );
     } catch (e) {

@@ -7,17 +7,45 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.View
+import android.view.ViewTreeObserver
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     companion object {
+        private const val TAG = "BygoMainActivity"
         private const val THEME_CHANNEL = "com.bygo.app/theme"
         private const val THEME_PREFS_NAME = "bygo_native_theme_prefs"
         private const val KEY_LAST_APP_THEME_MODE = "last_app_theme_mode"
         private const val DARK_ALIAS_SUFFIX = ".MainActivityDark"
         private const val LIGHT_ALIAS_SUFFIX = ".MainActivityLight"
+        private const val SPLASH_WATCHDOG_TIMEOUT_MS = 1500L
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var isFirstFrameDisplayed = false
+    private val splashWatchdog = Runnable { releaseStuckSplashPreDrawIfNeeded() }
+
+    override fun getMetaData(): Bundle? {
+        val meta = super.getMetaData()
+        if (meta != null && meta.containsKey("io.flutter.embedding.android.NormalTheme")) {
+            return meta
+        }
+        return try {
+            val targetInfo = packageManager.getActivityInfo(
+                ComponentName(packageName, MainActivity::class.java.name),
+                PackageManager.GET_META_DATA,
+            )
+            targetInfo.metaData ?: meta
+        } catch (_: Throwable) {
+            meta
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -33,10 +61,68 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!isFirstFrameDisplayed) {
+            mainHandler.removeCallbacks(splashWatchdog)
+            mainHandler.postDelayed(splashWatchdog, SPLASH_WATCHDOG_TIMEOUT_MS)
+        }
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        isFirstFrameDisplayed = true
+        mainHandler.removeCallbacks(splashWatchdog)
+    }
+
     override fun onStop() {
+        mainHandler.removeCallbacks(splashWatchdog)
         super.onStop()
         if (!isChangingConfigurations) {
             syncLauncherIconToDeviceTheme()
+        }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(splashWatchdog)
+        super.onDestroy()
+    }
+
+    /**
+     * Guards against FlutterActivityAndFragmentDelegate.delayFirstAndroidViewDraw()
+     * holding the Android 12+ native splash screen indefinitely if the first
+     * SurfaceView frame callback is delayed or dropped.
+     */
+    private fun releaseStuckSplashPreDrawIfNeeded() {
+        if (isFirstFrameDisplayed || isFinishing || isDestroyed) {
+            return
+        }
+        try {
+            val currentDelegate = delegate ?: return
+            val delegateClass = currentDelegate.javaClass
+            val listenerField = delegateClass.getDeclaredField("activePreDrawListener")
+            listenerField.isAccessible = true
+            val viewField = delegateClass.getDeclaredField("flutterView")
+            viewField.isAccessible = true
+
+            val listener = listenerField.get(currentDelegate) as? ViewTreeObserver.OnPreDrawListener
+            val flutterView = viewField.get(currentDelegate) as? View
+
+            if (listener != null && flutterView != null) {
+                val observer = flutterView.viewTreeObserver
+                if (observer.isAlive) {
+                    observer.removeOnPreDrawListener(listener)
+                }
+                listenerField.set(currentDelegate, null)
+                flutterView.requestLayout()
+                flutterView.invalidate()
+                Log.w(
+                    TAG,
+                    "Released delayed splash OnPreDrawListener after ${SPLASH_WATCHDOG_TIMEOUT_MS}ms",
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to release delayed splash OnPreDrawListener", t)
         }
     }
 
@@ -50,7 +136,7 @@ class MainActivity : FlutterActivity() {
         }
         return try {
             val prefs = getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
-            if (prefs.getString(KEY_LAST_APP_THEME_MODE, null) == normalizedMode) {
+            if (prefs.getString(KEY_LAST_APP_THEME_MODE, "system") == normalizedMode) {
                 return false
             }
             val uiModeManager =

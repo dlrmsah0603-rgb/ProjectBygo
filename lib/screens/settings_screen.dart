@@ -1494,7 +1494,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                             HapticFeedback.selectionClick();
                             if (val) {
                               final granted = await NotificationService.instance
-                                  .requestPermissions();
+                                  .requestPermissions(requestExactAlarms: true);
                               if (!granted && context.mounted) {
                                 ScaffoldMessenger.of(context).clearSnackBars();
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -1536,7 +1536,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                             HapticFeedback.selectionClick();
                             if (val) {
                               final granted = await NotificationService.instance
-                                  .requestPermissions();
+                                  .requestPermissions(requestExactAlarms: true);
                               if (!granted && context.mounted) {
                                 ScaffoldMessenger.of(context).clearSnackBars();
                                 ScaffoldMessenger.of(context).showSnackBar(

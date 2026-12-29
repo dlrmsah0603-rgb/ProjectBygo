@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
+import 'package:timezone/data/latest_10y.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../models/schedule_model.dart';
@@ -84,6 +84,8 @@ class NotificationService {
   Future<bool>? _initFuture;
   bool _scheduleNotificationsEnabled = true;
   bool _todoNotificationsEnabled = true;
+  String? _lastScheduleSyncDigest;
+  String? _lastTodoSyncDigest;
 
   bool get isInitialized => _isInitialized;
   bool get scheduleNotificationsEnabled => _scheduleNotificationsEnabled;
@@ -246,8 +248,9 @@ class NotificationService {
     return true;
   }
 
-  /// 최초 실행 시 시스템 권한 요청
-  Future<bool> requestPermissions() async {
+  /// 최초 실행 시 시스템 권한 요청.
+  /// [requestExactAlarms]가 true일 때만 Android 정확 알람 설정 화면 요청을 시도합니다.
+  Future<bool> requestPermissions({bool requestExactAlarms = false}) async {
     if (!_isInitialized) {
       final ready = await init();
       if (!ready) return false;
@@ -263,9 +266,21 @@ class NotificationService {
           .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
       if (androidPlugin != null) {
-        final notifGranted =
-            await androidPlugin.requestNotificationsPermission() ?? false;
-        await androidPlugin.requestExactAlarmsPermission();
+        final notifGranted = await androidPlugin
+                .requestNotificationsPermission()
+                .timeout(_platformTimeout) ??
+            false;
+        if (requestExactAlarms) {
+          final canExact = await androidPlugin
+                  .canScheduleExactNotifications()
+                  .timeout(_platformTimeout) ??
+              false;
+          if (!canExact) {
+            await androidPlugin
+                .requestExactAlarmsPermission()
+                .timeout(_platformTimeout);
+          }
+        }
         granted = notifGranted;
       }
 
@@ -299,6 +314,7 @@ class NotificationService {
     Map<String, Situation>? situations,
   }) async {
     _scheduleNotificationsEnabled = enabled;
+    _lastScheduleSyncDigest = null;
     try {
       final prefsProvider =
           _prefsProviderOverride ?? SharedPreferences.getInstance;
@@ -320,6 +336,7 @@ class NotificationService {
     List<TodoItem> todos,
   ) async {
     _todoNotificationsEnabled = enabled;
+    _lastTodoSyncDigest = null;
     try {
       final prefsProvider =
           _prefsProviderOverride ?? SharedPreferences.getInstance;
@@ -471,6 +488,7 @@ class NotificationService {
       final ready = await init();
       if (!ready) return;
     }
+    _lastScheduleSyncDigest = null;
     await _scheduleForScheduleInternal(
       schedule,
       situation: situation,
@@ -550,6 +568,7 @@ class NotificationService {
       final ready = await init();
       if (!ready) return;
     }
+    _lastScheduleSyncDigest = null;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     // 앞뒤 30일 범위 ID 취소
@@ -568,7 +587,8 @@ class NotificationService {
     }
   }
 
-  /// 모든 일정 알림 일괄 동기화 (실제 pending 중인 schedule: 알림만 취소)
+  /// 모든 일정 알림 일괄 동기화 (실제 pending 중인 schedule: 알림만 취소).
+  /// 예약 대상 `(ID, 시각, 제목, 본문, payload)` 다이제스트가 직전과 동일하면 OS IPC를 생략합니다.
   Future<void> syncScheduleNotifications(
     List<Schedule> schedules, {
     Map<String, Situation>? situations,
@@ -576,6 +596,68 @@ class NotificationService {
     if (!_isInitialized) {
       final ready = await init();
       if (!ready) return;
+    }
+
+    final planned = <({
+      int id,
+      tz.TZDateTime scheduledDate,
+      String title,
+      String body,
+      String payload,
+    })>[];
+
+    if (_scheduleNotificationsEnabled) {
+      final now = DateTime.now();
+      for (final schedule in schedules) {
+        if (schedule.isDeleted ||
+            schedule.isAutoRecord ||
+            schedule.isAllDay ||
+            !schedule.hasPrepTime) {
+          continue;
+        }
+        Situation? sit;
+        if (schedule.situationName != null && situations != null) {
+          sit = situations[schedule.situationName];
+        }
+        final targetDays = computeScheduleNotificationDays(
+          schedule,
+          now: now,
+        );
+        for (final day in targetDays) {
+          final prepDateTime = schedule.prepDateTimeForDay(day);
+          if (prepDateTime == null || !prepDateTime.isAfter(now)) continue;
+
+          final tzScheduled = tz.TZDateTime.from(prepDateTime, tz.local);
+          final notifId = _generateNotificationId(
+            'sc_${schedule.id}_${day.year}_${day.month}_${day.day}',
+          );
+          String body = '일정 시간: ${schedule.time}';
+          if (sit != null && sit.name.isNotEmpty) {
+            body += ' (${sit.name} 체크리스트 연결)';
+          }
+          final prepLabel = schedule.prepSummaryText ?? '준비시간';
+          planned.add((
+            id: notifId,
+            scheduledDate: tzScheduled,
+            title: '[$prepLabel] ${schedule.title}',
+            body: body,
+            payload: 'schedule:${schedule.id}',
+          ));
+        }
+      }
+    }
+
+    final digestParts = planned
+        .map(
+          (e) =>
+              '${e.id}|${e.scheduledDate.millisecondsSinceEpoch}|${e.title}|${e.body}|${e.payload}',
+        )
+        .toList()
+      ..sort();
+    final digest =
+        'enabled:$_scheduleNotificationsEnabled|${digestParts.join(';')}';
+    if (_lastScheduleSyncDigest != null && _lastScheduleSyncDigest == digest) {
+      return;
     }
 
     try {
@@ -597,19 +679,32 @@ class NotificationService {
       return;
     }
 
-    if (!_scheduleNotificationsEnabled) return;
-
-    for (final schedule in schedules) {
-      Situation? sit;
-      if (schedule.situationName != null && situations != null) {
-        sit = situations[schedule.situationName];
-      }
-      await _scheduleForScheduleInternal(
-        schedule,
-        situation: sit,
-        skipCancel: true,
-      );
+    if (!_scheduleNotificationsEnabled) {
+      _lastScheduleSyncDigest = digest;
+      return;
     }
+
+    final details = _notificationDetails(subText: '일정 준비');
+    for (final entry in planned) {
+      try {
+        await _zonedSchedule(
+          id: entry.id,
+          title: entry.title,
+          body: entry.body,
+          scheduledDate: entry.scheduledDate,
+          details: details,
+          payload: entry.payload,
+        );
+      } catch (e, st) {
+        AppDiagnosticLogger.instance.record(
+          'NotificationService.zonedSchedule.schedule',
+          e,
+          stackTrace: st,
+        );
+        debugPrint('[NotificationService] zonedSchedule error for schedule: $e');
+      }
+    }
+    _lastScheduleSyncDigest = digest;
   }
 
   /// 단일 투두의 알림 예약 (정시 알림 없이 '알림 시간' 시점에만 발송)
@@ -618,6 +713,7 @@ class NotificationService {
       final ready = await init();
       if (!ready) return;
     }
+    _lastTodoSyncDigest = null;
     await _scheduleForTodoInternal(todo, skipCancel: false);
   }
 
@@ -673,15 +769,64 @@ class NotificationService {
       final ready = await init();
       if (!ready) return;
     }
+    _lastTodoSyncDigest = null;
     final notifId = _generateNotificationId('todo_$todoId');
     await _cancelNotificationById(notifId);
   }
 
-  /// 모든 투두 알림 일괄 동기화 (실제 pending 중인 todo: 알림만 취소)
+  /// 모든 투두 알림 일괄 동기화 (실제 pending 중인 todo: 알림만 취소).
+  /// 예약 대상 `(ID, 시각, 제목, 본문, payload)` 다이제스트가 직전과 동일하면 OS IPC를 생략합니다.
   Future<void> syncTodoNotifications(List<TodoItem> todos) async {
     if (!_isInitialized) {
       final ready = await init();
       if (!ready) return;
+    }
+
+    final planned = <({
+      int id,
+      tz.TZDateTime scheduledDate,
+      String title,
+      String body,
+      String payload,
+    })>[];
+
+    if (_todoNotificationsEnabled) {
+      final now = DateTime.now();
+      for (final todo in todos) {
+        if (todo.isDeleted ||
+            todo.isCompleted ||
+            !todo.hasReminder ||
+            todo.dueDate == null ||
+            todo.dueTime == null) {
+          continue;
+        }
+        final reminderDt = todo.reminderDateTime;
+        if (reminderDt == null || !reminderDt.isAfter(now)) continue;
+
+        final tzScheduled = tz.TZDateTime.from(reminderDt, tz.local);
+        final notifId = _generateNotificationId('todo_${todo.id}');
+        final reminderLabel = todo.reminderSummaryText ?? '알림 시간';
+        planned.add((
+          id: notifId,
+          scheduledDate: tzScheduled,
+          title: '[할 일 알림] ${todo.title}',
+          body: '마감 시간: ${todo.dueTime} ($reminderLabel)',
+          payload: 'todo:${todo.id}',
+        ));
+      }
+    }
+
+    final digestParts = planned
+        .map(
+          (e) =>
+              '${e.id}|${e.scheduledDate.millisecondsSinceEpoch}|${e.title}|${e.body}|${e.payload}',
+        )
+        .toList()
+      ..sort();
+    final digest =
+        'enabled:$_todoNotificationsEnabled|${digestParts.join(';')}';
+    if (_lastTodoSyncDigest != null && _lastTodoSyncDigest == digest) {
+      return;
     }
 
     try {
@@ -703,11 +848,32 @@ class NotificationService {
       return;
     }
 
-    if (!_todoNotificationsEnabled) return;
-
-    for (final todo in todos) {
-      await _scheduleForTodoInternal(todo, skipCancel: true);
+    if (!_todoNotificationsEnabled) {
+      _lastTodoSyncDigest = digest;
+      return;
     }
+
+    final details = _notificationDetails(subText: '할 일 마감 임박');
+    for (final entry in planned) {
+      try {
+        await _zonedSchedule(
+          id: entry.id,
+          title: entry.title,
+          body: entry.body,
+          scheduledDate: entry.scheduledDate,
+          details: details,
+          payload: entry.payload,
+        );
+      } catch (e, st) {
+        AppDiagnosticLogger.instance.record(
+          'NotificationService.zonedSchedule.todo',
+          e,
+          stackTrace: st,
+        );
+        debugPrint('[NotificationService] zonedSchedule error for todo: $e');
+      }
+    }
+    _lastTodoSyncDigest = digest;
   }
 
   /// 전체 알림 취소
@@ -716,6 +882,8 @@ class NotificationService {
       final ready = await init();
       if (!ready) return;
     }
+    _lastScheduleSyncDigest = null;
+    _lastTodoSyncDigest = null;
     try {
       if (_cancelAllOverride != null) {
         await _cancelAllOverride().timeout(_platformTimeout);

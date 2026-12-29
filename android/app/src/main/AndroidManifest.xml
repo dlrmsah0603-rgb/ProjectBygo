@@ -34,6 +34,10 @@
             android:icon="@mipmap/ic_launcher_dark"
             android:label="bygo"
             android:targetActivity=".MainActivity">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -46,6 +50,10 @@
             android:icon="@mipmap/ic_launcher_light"
             android:label="bygo"
             android:targetActivity=".MainActivity">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

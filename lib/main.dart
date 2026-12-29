@@ -145,6 +145,26 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   bool _hasRequestedStartupNotifPermissions = false;
   int _loadGeneration = 0;
 
+  // Initial calendar view prefs loaded with startup snapshot (avoids double-build)
+  String? _calendarHeightStage;
+  List<String> _calendarSelectedTags = const <String>[];
+  bool _calendarShowTodos = true;
+  bool _hasCalendarViewState = false;
+
+  // Coalesced disk write & notification sync timers (eliminates per-tap IPC/JSON spikes)
+  static const Duration _saveCoalesceDuration = Duration(milliseconds: 180);
+  static const Duration _notifSyncDebounceDuration = Duration(milliseconds: 300);
+  Timer? _saveSchedulesTimer;
+  Timer? _saveSituationsTimer;
+  Timer? _saveTodosTimer;
+  Timer? _saveRefreshTasksTimer;
+  bool _pendingSaveSchedules = false;
+  bool _pendingSaveSituations = false;
+  bool _pendingSaveTodos = false;
+  bool _pendingSaveRefreshTasks = false;
+  Timer? _scheduleNotifSyncTimer;
+  Timer? _todoNotifSyncTimer;
+
   // --- 구글 캘린더 / 태스크 양방향 동기화 상태 ---
   bool _isGoogleCalendarSynced = false;
   bool _isGoogleTasksSynced = false;
@@ -190,9 +210,12 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NotificationService.instance.onNotificationPayload.removeListener(_handleNotificationPayload);
+    _flushPendingSaves();
     _lifecycleTimer?.cancel();
     _calendarDebounceTimer?.cancel();
     _tasksDebounceTimer?.cancel();
+    _scheduleNotifSyncTimer?.cancel();
+    _todoNotifSyncTimer?.cancel();
     _pageController.dispose();
     _searchController.dispose();
     _settingsVersion.dispose();
@@ -207,8 +230,110 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
         return;
       }
       _evaluateScheduleLifecycle();
+      _scheduleNextLifecycleTick();
       _triggerBackgroundAutoSync();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _flushPendingSaves();
     }
+  }
+
+  void _cancelPendingSaveTimers() {
+    _saveSchedulesTimer?.cancel();
+    _saveSchedulesTimer = null;
+    _saveSituationsTimer?.cancel();
+    _saveSituationsTimer = null;
+    _saveTodosTimer?.cancel();
+    _saveTodosTimer = null;
+    _saveRefreshTasksTimer?.cancel();
+    _saveRefreshTasksTimer = null;
+    _pendingSaveSchedules = false;
+    _pendingSaveSituations = false;
+    _pendingSaveTodos = false;
+    _pendingSaveRefreshTasks = false;
+  }
+
+  void _queueSaveSchedules() {
+    _pendingSaveSchedules = true;
+    _saveSchedulesTimer?.cancel();
+    _saveSchedulesTimer = Timer(_saveCoalesceDuration, () {
+      _saveSchedulesTimer = null;
+      if (!_pendingSaveSchedules || _storageLoadFailed) return;
+      _pendingSaveSchedules = false;
+      unawaited(_storage.saveSchedules(_schedules));
+    });
+  }
+
+  void _queueSaveSituations() {
+    _pendingSaveSituations = true;
+    _saveSituationsTimer?.cancel();
+    _saveSituationsTimer = Timer(_saveCoalesceDuration, () {
+      _saveSituationsTimer = null;
+      if (!_pendingSaveSituations || _storageLoadFailed) return;
+      _pendingSaveSituations = false;
+      unawaited(_storage.saveSituations(_situations));
+    });
+  }
+
+  void _queueSaveTodos() {
+    _pendingSaveTodos = true;
+    _saveTodosTimer?.cancel();
+    _saveTodosTimer = Timer(_saveCoalesceDuration, () {
+      _saveTodosTimer = null;
+      if (!_pendingSaveTodos || _storageLoadFailed) return;
+      _pendingSaveTodos = false;
+      unawaited(_storage.saveTodos(_todos));
+    });
+  }
+
+  void _queueSaveRefreshTasks() {
+    _pendingSaveRefreshTasks = true;
+    _saveRefreshTasksTimer?.cancel();
+    _saveRefreshTasksTimer = Timer(_saveCoalesceDuration, () {
+      _saveRefreshTasksTimer = null;
+      if (!_pendingSaveRefreshTasks || _storageLoadFailed) return;
+      _pendingSaveRefreshTasks = false;
+      unawaited(_storage.saveRefreshTasks(_refreshTasks));
+    });
+  }
+
+  void _flushPendingSaves() {
+    final saveSched = _pendingSaveSchedules;
+    final saveSit = _pendingSaveSituations;
+    final saveTodos = _pendingSaveTodos;
+    final saveRefresh = _pendingSaveRefreshTasks;
+    _cancelPendingSaveTimers();
+    if (_storageLoadFailed || !_isLoaded) return;
+    if (saveSched) unawaited(_storage.saveSchedules(_schedules));
+    if (saveSit) unawaited(_storage.saveSituations(_situations));
+    if (saveTodos) unawaited(_storage.saveTodos(_todos));
+    if (saveRefresh) unawaited(_storage.saveRefreshTasks(_refreshTasks));
+  }
+
+  void _queueScheduleNotifSync() {
+    _scheduleNotifSyncTimer?.cancel();
+    _scheduleNotifSyncTimer = Timer(_notifSyncDebounceDuration, () {
+      _scheduleNotifSyncTimer = null;
+      if (!mounted || _storageLoadFailed) return;
+      final sitMap = {for (var s in _situations) s.name: s};
+      unawaited(
+        NotificationService.instance.syncScheduleNotifications(
+          _schedules,
+          situations: sitMap,
+        ),
+      );
+    });
+  }
+
+  void _queueTodoNotifSync() {
+    _todoNotifSyncTimer?.cancel();
+    _todoNotifSyncTimer = Timer(_notifSyncDebounceDuration, () {
+      _todoNotifSyncTimer = null;
+      if (!mounted || _storageLoadFailed) return;
+      unawaited(NotificationService.instance.syncTodoNotifications(_todos));
+    });
   }
 
   void _bumpSettingsVersion() => _settingsVersion.value++;
@@ -431,6 +556,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
           final situations = loadedSnapshot.situationsResult.items;
           final todos = loadedSnapshot.todosResult.items;
           final refreshTasks = loadedSnapshot.refreshTasksResult.items;
+          _cancelPendingSaveTimers();
           setState(() {
             // 동기화 시 오프라인 삭제(tombstone)가 유실되지 않도록 isDeleted 항목을 메모리에 유지
             _schedules = schedules;
@@ -446,6 +572,11 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
             _dailyResetTime = loadedSnapshot.dailyResetTime;
             _lastDailyResetKey = loadedSnapshot.lastDailyResetKey;
             _resetExecutedKeys = loadedSnapshot.resetExecutedKeys;
+            _calendarHeightStage = loadedSnapshot.calendarHeightStage;
+            _calendarSelectedTags =
+                List<String>.from(loadedSnapshot.calendarSelectedTags);
+            _calendarShowTodos = loadedSnapshot.calendarShowTodos;
+            _hasCalendarViewState = true;
             _isGoogleCalendarSynced =
                 SettingsScreen.googleCalendarSyncNotifier.value;
             _isGoogleTasksSynced = SettingsScreen.googleTasksSyncNotifier.value;
@@ -536,11 +667,17 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     if (shouldRequestPermissions) {
       _hasRequestedStartupNotifPermissions = true;
     }
-    unawaited(
-      _initializeNotificationsAndSync(
-        requestPermissions: shouldRequestPermissions,
-      ),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Timer.run(() {
+        if (!mounted) return;
+        unawaited(
+          _initializeNotificationsAndSync(
+            requestPermissions: shouldRequestPermissions,
+          ),
+        );
+      });
+    });
   }
 
   Future<void> _initializeNotificationsAndSync({
@@ -574,13 +711,22 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   }
 
   void _startLifecycleTimer() {
-    _lifecycleTimer?.cancel();
-    _lifecycleTimer = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => _evaluateScheduleLifecycle(),
-    );
+    _scheduleNextLifecycleTick();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _evaluateScheduleLifecycle();
+    });
+  }
+
+  /// 다음 분 정각(60초 경계)에 맞춰 한 번씩만 라이프사이클 평가를 수행합니다.
+  void _scheduleNextLifecycleTick() {
+    _lifecycleTimer?.cancel();
+    final now = DateTime.now();
+    final msUntilNextMinute = (60 - now.second) * 1000 - now.millisecond + 50;
+    final delay = Duration(milliseconds: msUntilNextMinute.clamp(500, 60050));
+    _lifecycleTimer = Timer(delay, () {
+      if (!mounted) return;
+      _evaluateScheduleLifecycle();
+      _scheduleNextLifecycleTick();
     });
   }
 
@@ -932,7 +1078,33 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   // ===========================================================================
   DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-  Situation? _findSituationForSchedule(Schedule sc) {
+  ({Map<String, Situation> byName, Map<String, Situation> byTag})
+      _buildSituationIndex() {
+    final byName = <String, Situation>{};
+    final byTag = <String, Situation>{};
+    for (final s in _situations) {
+      byName.putIfAbsent(s.name.trim(), () => s);
+      byTag.putIfAbsent(s.tag.trim(), () => s);
+    }
+    return (byName: byName, byTag: byTag);
+  }
+
+  Situation? _findSituationForSchedule(
+    Schedule sc, [
+    ({Map<String, Situation> byName, Map<String, Situation> byTag})? index,
+  ]) {
+    if (index != null) {
+      final sitName = (sc.situationName ?? '').trim();
+      if (sitName.isNotEmpty) {
+        final matched = index.byName[sitName];
+        if (matched != null) return matched;
+      }
+      final cleanTag = sc.tag.trim();
+      if (cleanTag.isNotEmpty) {
+        return index.byName[cleanTag] ?? index.byTag[cleanTag];
+      }
+      return null;
+    }
     final sitName = (sc.situationName ?? '').trim();
     if (sitName.isNotEmpty) {
       for (final s in _situations) {
@@ -948,14 +1120,18 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     return null;
   }
 
-  List<ActivePrepGroup> _getActivePrepGroups(DateTime now) {
+  List<ActivePrepGroup> _getActivePrepGroups(
+    DateTime now, [
+    ({Map<String, Situation> byName, Map<String, Situation> byTag})? sitIndex,
+  ]) {
+    final index = sitIndex ?? _buildSituationIndex();
     final Map<String, List<Schedule>> schedulesBySitId = {};
 
     for (final sc in _schedules) {
       if (sc.isDeleted || sc.isAutoRecord) continue;
       if (!sc.isInPrepWindowAt(now)) continue;
 
-      final sit = _findSituationForSchedule(sc);
+      final sit = _findSituationForSchedule(sc, index);
       if (sit == null) continue;
       schedulesBySitId.putIfAbsent(sit.id, () => []).add(sc);
     }
@@ -1074,6 +1250,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     }
 
     // 1. 일정 정각 도달 시 연결된 상황 체크리스트 자동 초기화
+    final situationIndex = _buildSituationIndex();
     if (_autoResetOnScheduleTime) {
       for (final sc in _schedules) {
         if (sc.isDeleted || sc.isAutoRecord) continue;
@@ -1086,7 +1263,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
           _resetExecutedKeys.add(resetKey);
           resetKeysModified = true;
 
-          final sit = _findSituationForSchedule(sc);
+          final sit = _findSituationForSchedule(sc, situationIndex);
           if (sit != null && sit.items.isNotEmpty) {
             for (final item in sit.items) {
               item.isChecked = false;
@@ -1120,7 +1297,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
     }
 
     // 2. 준비시간 진입 그룹 확인, 상단 배너 표시 및 미완료 상황 자동 포커싱
-    final activeGroups = _getActivePrepGroups(now);
+    final activeGroups = _getActivePrepGroups(now, situationIndex);
 
     for (final group in activeGroups) {
       final sit = group.situation;
@@ -1763,6 +1940,10 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                               todos: _todos,
                               showTips: _showTips,
                               showHolidays: _showKoreanHolidays,
+                              initialHeightStage: _calendarHeightStage,
+                              initialSelectedTags: _calendarSelectedTags,
+                              initialShowTodos: _calendarShowTodos,
+                              hasInitialViewState: _hasCalendarViewState,
                               searchQuery: (_isSearching && _currentIndex == 0)
                                   ? _searchQuery
                                   : '',
@@ -1774,16 +1955,9 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                                   _handleScheduleSavedOrUpdated,
                               onSchedulesChanged: (updated) {
                                 setState(() => _schedules = List.from(updated));
-                                _storage.saveSchedules(_schedules);
+                                _queueSaveSchedules();
                                 _evaluateScheduleLifecycle();
-                                final sitMap = {
-                                  for (var s in _situations) s.name: s
-                                };
-                                NotificationService.instance
-                                    .syncScheduleNotifications(
-                                  _schedules,
-                                  situations: sitMap,
-                                );
+                                _queueScheduleNotifSync();
                                 if (_isGoogleCalendarSynced) {
                                   _scheduleCalendarAutoSync();
                                 }
@@ -1791,14 +1965,13 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                               onSituationsChanged: (updated) {
                                 setState(
                                     () => _situations = List.from(updated));
-                                _storage.saveSituations(_situations);
+                                _queueSaveSituations();
                                 _evaluateScheduleLifecycle();
                               },
                               onTodosChanged: (updated) {
                                 setState(() => _todos = List.from(updated));
-                                _storage.saveTodos(_todos);
-                                NotificationService.instance
-                                    .syncTodoNotifications(_todos);
+                                _queueSaveTodos();
+                                _queueTodoNotifSync();
                                 if (_isGoogleTasksSynced) {
                                   _scheduleTasksAutoSync();
                                 }
@@ -1818,9 +1991,8 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                                   _syncGoogleTasks(silent: false),
                               onTodosChanged: (updated) {
                                 setState(() => _todos = List.from(updated));
-                                _storage.saveTodos(_todos);
-                                NotificationService.instance
-                                    .syncTodoNotifications(_todos);
+                                _queueSaveTodos();
+                                _queueTodoNotifSync();
                                 if (_isGoogleTasksSynced) {
                                   _scheduleTasksAutoSync();
                                 }
@@ -1829,7 +2001,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                                 setState(
                                   () => _refreshTasks = List.from(updated),
                                 );
-                                _storage.saveRefreshTasks(_refreshTasks);
+                                _queueSaveRefreshTasks();
                               },
                             ),
                             // 2: 상황·체크리스트 탭
@@ -1848,12 +2020,12 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
                               onSituationsChanged: (updated) {
                                 setState(
                                     () => _situations = List.from(updated));
-                                _storage.saveSituations(_situations);
+                                _queueSaveSituations();
                                 _evaluateScheduleLifecycle();
                               },
                               onSchedulesChanged: (updated) {
                                 setState(() => _schedules = List.from(updated));
-                                _storage.saveSchedules(_schedules);
+                                _queueSaveSchedules();
                                 _evaluateScheduleLifecycle();
                                 if (_isGoogleCalendarSynced) {
                                   _scheduleCalendarAutoSync();

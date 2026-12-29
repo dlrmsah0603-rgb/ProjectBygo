@@ -101,6 +101,20 @@ class _TodoScreenState extends State<TodoScreen>
   final Set<String> _collapsedCompletedDateKeys = <String>{};
   late List<RefreshTask> _refreshTasks;
 
+  // Derived list memoization caches (mode-scoped)
+  int _todoCacheVersion = 0;
+  int _cachedTodoVersion = -1;
+  String _cachedTodoDayKey = '';
+  List<TodoItem> _cachedOngoingTodos = const [];
+  List<TodoItem> _cachedCompletedTodos = const [];
+  List<_TodoDateGroup> _cachedOngoingGroups = const [];
+  List<_TodoDateGroup> _cachedCompletedGroups = const [];
+
+  int _refreshCacheVersion = 0;
+  int _cachedRefreshVersion = -1;
+  List<RefreshTask> _cachedRefreshOngoing = const [];
+  List<RefreshTask> _cachedRefreshCompleted = const [];
+
   @override
   void initState() {
     super.initState();
@@ -110,21 +124,71 @@ class _TodoScreenState extends State<TodoScreen>
   @override
   void didUpdateWidget(covariant TodoScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(widget.todos, oldWidget.todos)) {
+      _todoCacheVersion++;
+    }
     if (!identical(widget.refreshTasks, oldWidget.refreshTasks)) {
       _refreshTasks = List<RefreshTask>.from(widget.refreshTasks);
+      _refreshCacheVersion++;
     }
+    if (widget.searchQuery != oldWidget.searchQuery) {
+      _todoCacheVersion++;
+      _refreshCacheVersion++;
+    }
+  }
+
+  void _ensureTodoDerived(DateTime now, String query) {
+    final dayKey = '${now.year}-${now.month}-${now.day}';
+    if (_cachedTodoVersion == _todoCacheVersion &&
+        _cachedTodoDayKey == dayKey) {
+      return;
+    }
+    _cachedTodoVersion = _todoCacheVersion;
+    _cachedTodoDayKey = dayKey;
+    final filteredTodos = _activeTodos.where((todo) {
+      if (!_matchesQuickFilter(todo, now)) return false;
+      if (query.isEmpty) return true;
+      final matchTitle = todo.title.toLowerCase().contains(query);
+      final matchSub =
+          todo.subItems.any((s) => s.name.toLowerCase().contains(query));
+      return matchTitle || matchSub;
+    }).toList();
+
+    _cachedOngoingTodos = filteredTodos.where((t) => !t.isCompleted).toList();
+    _cachedCompletedTodos = filteredTodos.where((t) => t.isCompleted).toList();
+    _cachedOngoingGroups = _groupTodosByDate(_cachedOngoingTodos);
+    _cachedCompletedGroups = _groupTodosByDate(_cachedCompletedTodos);
+  }
+
+  void _ensureRefreshDerived(String query) {
+    if (_cachedRefreshVersion == _refreshCacheVersion) return;
+    _cachedRefreshVersion = _refreshCacheVersion;
+    final filteredTasks = query.isEmpty
+        ? _refreshTasks
+        : _refreshTasks.where((task) {
+            final matchTitle = task.title.toLowerCase().contains(query);
+            final matchMemo = (task.memo ?? '').toLowerCase().contains(query);
+            final matchTag = (task.tag ?? '').toLowerCase().contains(query);
+            return matchTitle || matchMemo || matchTag;
+          }).toList();
+    _cachedRefreshOngoing = _sortRefreshTasks(
+      filteredTasks.where((t) => !t.isCompleted).toList(),
+    );
+    _cachedRefreshCompleted = _sortRefreshTasks(
+      filteredTasks.where((t) => t.isCompleted).toList(),
+    );
   }
 
   List<TodoItem> get _activeTodos =>
       widget.todos.where((t) => !t.isDeleted).toList();
 
   void _notifyParent() {
-    setState(() {});
+    setState(() => _todoCacheVersion++);
     widget.onTodosChanged(widget.todos);
   }
 
   void _notifyRefreshChanged() {
-    setState(() {});
+    setState(() => _refreshCacheVersion++);
     widget.onRefreshTasksChanged?.call(List<RefreshTask>.from(_refreshTasks));
   }
 
@@ -2032,7 +2096,10 @@ class _TodoScreenState extends State<TodoScreen>
                 ),
                 onSelected: (_) {
                   HapticFeedback.selectionClick();
-                  setState(() => _quickFilter = items[i].$1);
+                  setState(() {
+                    _quickFilter = items[i].$1;
+                    _todoCacheVersion++;
+                  });
                 },
               ),
             ],
@@ -2048,22 +2115,9 @@ class _TodoScreenState extends State<TodoScreen>
     ColorScheme scheme,
     String query,
   ) {
-    final filteredTasks = query.isEmpty
-        ? _refreshTasks
-        : _refreshTasks.where((task) {
-            final matchTitle = task.title.toLowerCase().contains(query);
-            final matchMemo =
-                (task.memo ?? '').toLowerCase().contains(query);
-            final matchTag = (task.tag ?? '').toLowerCase().contains(query);
-            return matchTitle || matchMemo || matchTag;
-          }).toList();
-
-    final ongoingTasks = _sortRefreshTasks(
-      filteredTasks.where((t) => !t.isCompleted).toList(),
-    );
-    final completedTasks = _sortRefreshTasks(
-      filteredTasks.where((t) => t.isCompleted).toList(),
-    );
+    _ensureRefreshDerived(query);
+    final ongoingTasks = _cachedRefreshOngoing;
+    final completedTasks = _cachedRefreshCompleted;
 
     if (query.isNotEmpty && ongoingTasks.isEmpty && completedTasks.isEmpty) {
       return Center(
@@ -2113,9 +2167,10 @@ class _TodoScreenState extends State<TodoScreen>
                   selected: _refreshSortOrder == _RefreshSortOrder.newest,
                   onSelected: (_) {
                     HapticFeedback.selectionClick();
-                    setState(
-                      () => _refreshSortOrder = _RefreshSortOrder.newest,
-                    );
+                    setState(() {
+                      _refreshSortOrder = _RefreshSortOrder.newest;
+                      _refreshCacheVersion++;
+                    });
                   },
                 ),
                 const SizedBox(width: 6),
@@ -2125,9 +2180,10 @@ class _TodoScreenState extends State<TodoScreen>
                       _refreshSortOrder == _RefreshSortOrder.shortestFirst,
                   onSelected: (_) {
                     HapticFeedback.selectionClick();
-                    setState(
-                      () => _refreshSortOrder = _RefreshSortOrder.shortestFirst,
-                    );
+                    setState(() {
+                      _refreshSortOrder = _RefreshSortOrder.shortestFirst;
+                      _refreshCacheVersion++;
+                    });
                   },
                 ),
                 const SizedBox(width: 6),
@@ -2136,9 +2192,10 @@ class _TodoScreenState extends State<TodoScreen>
                   selected: _refreshSortOrder == _RefreshSortOrder.longestFirst,
                   onSelected: (_) {
                     HapticFeedback.selectionClick();
-                    setState(
-                      () => _refreshSortOrder = _RefreshSortOrder.longestFirst,
-                    );
+                    setState(() {
+                      _refreshSortOrder = _RefreshSortOrder.longestFirst;
+                      _refreshCacheVersion++;
+                    });
                   },
                 ),
               ],
@@ -2295,19 +2352,16 @@ class _TodoScreenState extends State<TodoScreen>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isRefreshMode = _activeMode == _TodoTabMode.refresh;
 
-    final filteredTodos = _activeTodos.where((todo) {
-      if (!_matchesQuickFilter(todo, now)) return false;
-      if (query.isEmpty) return true;
-      final matchTitle = todo.title.toLowerCase().contains(query);
-      final matchSub =
-          todo.subItems.any((s) => s.name.toLowerCase().contains(query));
-      return matchTitle || matchSub;
-    }).toList();
-
-    final ongoingTodos = filteredTodos.where((t) => !t.isCompleted).toList();
-    final completedTodos = filteredTodos.where((t) => t.isCompleted).toList();
-    final ongoingGroups = _groupTodosByDate(ongoingTodos);
-    final completedGroups = _groupTodosByDate(completedTodos);
+    if (!isRefreshMode) {
+      _ensureTodoDerived(now, query);
+    }
+    final ongoingTodos = isRefreshMode ? const <TodoItem>[] : _cachedOngoingTodos;
+    final completedTodos =
+        isRefreshMode ? const <TodoItem>[] : _cachedCompletedTodos;
+    final ongoingGroups =
+        isRefreshMode ? const <_TodoDateGroup>[] : _cachedOngoingGroups;
+    final completedGroups =
+        isRefreshMode ? const <_TodoDateGroup>[] : _cachedCompletedGroups;
     final effectiveOngoingExpanded =
         _isOngoingExpanded || (isSearching && ongoingTodos.isNotEmpty);
     final effectiveCompletedExpanded =
