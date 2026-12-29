@@ -2195,7 +2195,7 @@ class _TodoScreenState extends State<TodoScreen>
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '등록된 리프레시 태스크가 없습니다.\n우측 하단 + 버튼으로 가볍게 추가해 보세요.',
+                      '등록된 리프레시 태스크가 없습니다.\n5~30분 안에 가볍게 끝내는 틈새 할 일을 + 버튼으로 추가해 보세요.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: palette.inkMuted,

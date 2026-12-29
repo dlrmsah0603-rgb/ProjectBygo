@@ -75,6 +75,7 @@ class _CalendarScreenState extends State<CalendarScreen>
   DateTime _selectedDay = DateTime.now();
   _CalendarHeightStage _heightStage = _CalendarHeightStage.month;
   double? _dragHeightOverride;
+  double? _dragStartHeight;
 
   final Set<String> _selectedTags = <String>{};
   bool _showTodosInCalendar = true;
@@ -87,6 +88,48 @@ class _CalendarScreenState extends State<CalendarScreen>
 
   List<TodoItem> get _activeTodos =>
       widget.todos.where((t) => !t.isDeleted).toList();
+
+  void _deleteTodo(TodoItem todo) {
+    final snapshot = widget.todos
+        .map((t) => t.copyWith(lastEditedTime: t.lastEditedTime))
+        .toList();
+
+    HapticFeedback.mediumImpact();
+    setState(() {
+      if (todo.googleTaskId != null && todo.googleTaskId!.isNotEmpty) {
+        final idx = widget.todos.indexWhere((t) => t.id == todo.id);
+        if (idx != -1) {
+          widget.todos[idx] = todo.copyWith(
+            isDeleted: true,
+            lastEditedTime: DateTime.now(),
+          );
+        }
+      } else {
+        widget.todos.removeWhere((t) => t.id == todo.id);
+      }
+    });
+    widget.onTodosChanged?.call(widget.todos);
+
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text("'${todo.title}' 할 일이 삭제되었습니다."),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: '실행 취소',
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            setState(() {
+              widget.todos
+                ..clear()
+                ..addAll(snapshot);
+            });
+            widget.onTodosChanged?.call(widget.todos);
+          },
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -2522,9 +2565,13 @@ class _CalendarScreenState extends State<CalendarScreen>
                       ),
                     ),
 
-                    // --- 3단계 자석 스냅 드래그 핸들 바 ---
+                    // --- 3단계 자석 스냅 드래그 영역 (핸들 바 + 선택 날짜 헤더 통합) ---
                     GestureDetector(
+                      key: const ValueKey('calendar_drag_handle'),
                       behavior: HitTestBehavior.opaque,
+                      onVerticalDragStart: (_) {
+                        _dragStartHeight = _dragHeightOverride ?? calendarHeight;
+                      },
                       onVerticalDragUpdate: (details) {
                         setState(() {
                           final maxSafe = _maxSafeCalendarHeight(maxH);
@@ -2535,8 +2582,19 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   .clamp(lowerDrag, upperDrag);
                         });
                       },
-                      onVerticalDragEnd: (_) {
+                      onVerticalDragCancel: () {
+                        setState(() {
+                          _dragHeightOverride = null;
+                          _dragStartHeight = null;
+                        });
+                      },
+                      onVerticalDragEnd: (details) {
                         final current = _dragHeightOverride ?? calendarHeight;
+                        final startHeight = _dragStartHeight ??
+                            _targetHeightForStage(_heightStage, maxH);
+                        final delta = current - startHeight;
+                        final velocity = details.primaryVelocity ?? 0.0;
+
                         final hTwo = _targetHeightForStage(
                             _CalendarHeightStage.twoWeeks, maxH);
                         final hMon = _targetHeightForStage(
@@ -2544,63 +2602,102 @@ class _CalendarScreenState extends State<CalendarScreen>
                         final hExp = _targetHeightForStage(
                             _CalendarHeightStage.expanded, maxH);
 
-                        final d1 = (current - hTwo).abs();
-                        final d2 = (current - hMon).abs();
-                        final d3 = (current - hExp).abs();
+                        _CalendarHeightStage nearestStage() {
+                          final d1 = (current - hTwo).abs();
+                          final d2 = (current - hMon).abs();
+                          final d3 = (current - hExp).abs();
+                          if (d1 <= d2 && d1 <= d3) {
+                            return _CalendarHeightStage.twoWeeks;
+                          }
+                          if (d2 <= d3) {
+                            return _CalendarHeightStage.month;
+                          }
+                          return _CalendarHeightStage.expanded;
+                        }
 
-                        HapticFeedback.selectionClick();
+                        _CalendarHeightStage nextStage;
+                        const flingVelocityThreshold = 240.0;
+                        const shortDragThreshold = 24.0;
+
+                        if (velocity < -flingVelocityThreshold ||
+                            delta < -shortDragThreshold) {
+                          final nearest = nearestStage();
+                          if (_heightStage == _CalendarHeightStage.expanded) {
+                            nextStage = nearest == _CalendarHeightStage.twoWeeks
+                                ? _CalendarHeightStage.twoWeeks
+                                : _CalendarHeightStage.month;
+                          } else {
+                            nextStage = _CalendarHeightStage.twoWeeks;
+                          }
+                        } else if (velocity > flingVelocityThreshold ||
+                            delta > shortDragThreshold) {
+                          final nearest = nearestStage();
+                          if (_heightStage == _CalendarHeightStage.twoWeeks) {
+                            nextStage = nearest == _CalendarHeightStage.expanded
+                                ? _CalendarHeightStage.expanded
+                                : _CalendarHeightStage.month;
+                          } else {
+                            nextStage = _CalendarHeightStage.expanded;
+                          }
+                        } else {
+                          nextStage = nearestStage();
+                        }
+
+                        if (nextStage != _heightStage) {
+                          HapticFeedback.selectionClick();
+                        }
                         setState(() {
                           _dragHeightOverride = null;
-                          if (d1 <= d2 && d1 <= d3) {
-                            _heightStage = _CalendarHeightStage.twoWeeks;
-                          } else if (d2 <= d3) {
-                            _heightStage = _CalendarHeightStage.month;
-                          } else {
-                            _heightStage = _CalendarHeightStage.expanded;
-                          }
+                          _dragStartHeight = null;
+                          _heightStage = nextStage;
                         });
                         _storage.saveCalendarHeightStage(_heightStage.name);
                       },
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        alignment: Alignment.center,
-                        child: Container(
-                          width: 36,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: palette.hairline,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Divider(height: 1, color: palette.hairline),
-
-                    // --- 선택된 날짜 헤더 (에디토리얼 타임라인) ---
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 4),
-                      child: Row(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            '${_selectedDay.month}월 ${_selectedDay.day}일 (${_weekdayLabels[_selectedDay.weekday - 1]})',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: palette.inkPrimary,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                          const Spacer(),
-                          if (daySchedules.isNotEmpty || dayTodos.isNotEmpty)
-                            Text(
-                              '일정 ${daySchedules.length} · 할 일 ${dayTodos.length}',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                color: palette.inkMuted,
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            alignment: Alignment.center,
+                            child: Container(
+                              width: 40,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: palette.hairline,
+                                borderRadius: BorderRadius.circular(2),
                               ),
                             ),
+                          ),
+                          Divider(height: 1, color: palette.hairline),
+                          // --- 선택된 날짜 헤더 (에디토리얼 타임라인) ---
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
+                            child: Row(
+                              children: [
+                                Text(
+                                  '${_selectedDay.month}월 ${_selectedDay.day}일 (${_weekdayLabels[_selectedDay.weekday - 1]})',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: palette.inkPrimary,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                                const Spacer(),
+                                if (daySchedules.isNotEmpty ||
+                                    dayTodos.isNotEmpty)
+                                  Text(
+                                    '일정 ${daySchedules.length} · 할 일 ${dayTodos.length}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: palette.inkMuted,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -3097,55 +3194,99 @@ class _CalendarScreenState extends State<CalendarScreen>
                                       return Column(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          CheckboxListTile(
-                                            contentPadding:
-                                                const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 0,
-                                            ),
-                                            checkboxShape:
-                                                const CircleBorder(),
-                                            value: todo.isCompleted,
-                                            activeColor: palette.todoAccent,
-                                            controlAffinity:
-                                                ListTileControlAffinity.leading,
-                                            title: Text(
-                                              todo.title,
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                fontWeight: FontWeight.w500,
-                                                decoration: todo.isCompleted
-                                                    ? TextDecoration.lineThrough
-                                                    : null,
-                                                color: todo.isCompleted
-                                                    ? palette.inkMuted
-                                                    : (isOverdue
-                                                        ? palette.holidayRed
-                                                        : palette.inkPrimary),
+                                          Dismissible(
+                                            key: ValueKey('cal_todo_${todo.id}'),
+                                            direction:
+                                                DismissDirection.endToStart,
+                                            onDismissed: (_) =>
+                                                _deleteTodo(todo),
+                                            background: Container(
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                vertical: 2,
+                                              ),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 20,
+                                              ),
+                                              alignment: Alignment.centerRight,
+                                              decoration: BoxDecoration(
+                                                color: Colors.redAccent,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: const Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.end,
+                                                children: [
+                                                  Text(
+                                                    '할 일 삭제',
+                                                    style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                  SizedBox(width: 8),
+                                                  Icon(
+                                                    Icons.delete_outline,
+                                                    color: Colors.white,
+                                                  ),
+                                                ],
                                               ),
                                             ),
-                                            subtitle: Text(
-                                              todo.dueTime != null
-                                                  ? '할 일 · 마감 ${todo.dueTime}'
-                                                  : '할 일 · 하루 종일',
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                color: isOverdue
-                                                    ? palette.holidayRed
-                                                    : palette.todoAccent,
+                                            child: CheckboxListTile(
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 0,
                                               ),
+                                              checkboxShape:
+                                                  const CircleBorder(),
+                                              value: todo.isCompleted,
+                                              activeColor: palette.todoAccent,
+                                              controlAffinity:
+                                                  ListTileControlAffinity
+                                                      .leading,
+                                              title: Text(
+                                                todo.title,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w500,
+                                                  decoration: todo.isCompleted
+                                                      ? TextDecoration
+                                                          .lineThrough
+                                                      : null,
+                                                  color: todo.isCompleted
+                                                      ? palette.inkMuted
+                                                      : (isOverdue
+                                                          ? palette.holidayRed
+                                                          : palette.inkPrimary),
+                                                ),
+                                              ),
+                                              subtitle: Text(
+                                                todo.dueTime != null
+                                                    ? '할 일 · 마감 ${todo.dueTime}'
+                                                    : '할 일 · 하루 종일',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: isOverdue
+                                                      ? palette.holidayRed
+                                                      : palette.todoAccent,
+                                                ),
+                                              ),
+                                              onChanged: (val) {
+                                                HapticFeedback.lightImpact();
+                                                setState(() {
+                                                  todo.toggleCompleted(
+                                                    val ?? false,
+                                                    DateTime.now(),
+                                                  );
+                                                });
+                                                widget.onTodosChanged
+                                                    ?.call(widget.todos);
+                                              },
                                             ),
-                                            onChanged: (val) {
-                                              HapticFeedback.lightImpact();
-                                              setState(() {
-                                                todo.toggleCompleted(
-                                                  val ?? false,
-                                                  DateTime.now(),
-                                                );
-                                              });
-                                              widget.onTodosChanged
-                                                  ?.call(widget.todos);
-                                            },
                                           ),
                                           Divider(
                                             height: 1,

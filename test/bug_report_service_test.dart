@@ -78,7 +78,7 @@ void main() {
         storage: storage,
         appInfoProvider: () async => {
           'name': 'Bygo',
-          'packageName': 'com.example.projectbygo',
+          'packageName': 'com.nemo.bygo',
           'version': '1.0.0',
           'buildNumber': '1',
         },
@@ -189,7 +189,7 @@ void main() {
         storage: StorageService(),
         appInfoProvider: () async => {
           'name': 'Bygo',
-          'packageName': 'com.example.projectbygo',
+          'packageName': 'com.nemo.bygo',
           'version': '1.0.0',
           'buildNumber': '1',
         },

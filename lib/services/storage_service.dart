@@ -56,6 +56,7 @@ class StartupDataSnapshot {
   final bool autoResetDaily;
   final String dailyResetTime;
   final String? lastDailyResetKey;
+  final bool onboardingCompleted;
   final bool storageUnavailable;
 
   const StartupDataSnapshot({
@@ -73,6 +74,7 @@ class StartupDataSnapshot {
     required this.autoResetDaily,
     required this.dailyResetTime,
     required this.lastDailyResetKey,
+    this.onboardingCompleted = true,
     this.storageUnavailable = false,
   });
 }
@@ -206,6 +208,7 @@ class StorageService {
   static const String _keyCalendarShowTodos = 'bygo_calendar_show_todos';
   static const String _keyShowKoreanHolidays = 'bygo_show_korean_holidays';
   static const String _keyRefreshTasks = 'bygo_refresh_tasks';
+  static const String _keyOnboardingCompleted = 'bygo_onboarding_completed';
 
   static const MethodChannel _widgetChannel =
       MethodChannel('com.bygo.app/widget');
@@ -352,6 +355,7 @@ class StorageService {
       bool autoResetDaily = true;
       String dailyResetTime = '00:00';
       String? lastDailyResetKey;
+      bool onboardingCompleted = false;
 
       try {
         showTips = prefs.getBool(_keyShowTips) ?? true;
@@ -378,6 +382,9 @@ class StorageService {
       try {
         lastDailyResetKey = prefs.getString(_keyLastDailyResetKey);
       } catch (_) {}
+      try {
+        onboardingCompleted = prefs.getBool(_keyOnboardingCompleted) ?? false;
+      } catch (_) {}
 
       return StartupDataSnapshot(
         prefs: prefs,
@@ -394,6 +401,7 @@ class StorageService {
         autoResetDaily: autoResetDaily,
         dailyResetTime: dailyResetTime,
         lastDailyResetKey: lastDailyResetKey,
+        onboardingCompleted: onboardingCompleted,
         storageUnavailable: false,
       );
     } catch (e) {
@@ -949,6 +957,25 @@ class StorageService {
       return await prefs.setBool(_keyShowTips, show);
     } catch (e) {
       debugPrint('[StorageService] saveShowTips error: $e');
+      return false;
+    }
+  }
+
+  Future<bool> loadOnboardingCompleted() async {
+    try {
+      final prefs = await _prefsProvider();
+      return prefs.getBool(_keyOnboardingCompleted) ?? false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> saveOnboardingCompleted(bool completed) async {
+    try {
+      final prefs = await _prefsProvider();
+      return await prefs.setBool(_keyOnboardingCompleted, completed);
+    } catch (e) {
+      debugPrint('[StorageService] saveOnboardingCompleted error: $e');
       return false;
     }
   }

@@ -7,12 +7,14 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/app_diagnostic_logger.dart';
 import '../services/bug_report_service.dart';
 import '../services/google_sync_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bygo_onboarding_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final ThemeMode themeMode;
@@ -53,6 +55,7 @@ class SettingsScreen extends StatefulWidget {
   final Function? onImportBackup;
   final VoidCallback? onResetData;
   final VoidCallback? onClearAllData;
+  final VoidCallback? onShowOnboarding;
   final BugReportService? bugReportService;
 
   const SettingsScreen({
@@ -89,6 +92,7 @@ class SettingsScreen extends StatefulWidget {
     this.onImportBackup,
     this.onResetData,
     this.onClearAllData,
+    this.onShowOnboarding,
     this.bugReportService,
   });
 
@@ -238,6 +242,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   late bool _localAutoResetDaily;
   late String _localDailyResetTime;
   bool _isAuthBusy = false;
+  String _appVersionLabel = '1.0.0';
 
   static final List<MapEntry<String, int>> _themeColorOptions = [
     const MapEntry('블랙 앤 화이트', SettingsScreen.blackAndWhiteColorValue),
@@ -263,6 +268,18 @@ class _SettingsScreenState extends State<SettingsScreen>
     _localAutoResetDaily = widget.autoResetDaily;
     _localDailyResetTime = widget.dailyResetTime;
     _loadLocalPrefs();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted || info.version.isEmpty) return;
+      final build = info.buildNumber.isNotEmpty ? '+${info.buildNumber}' : '';
+      setState(() {
+        _appVersionLabel = '${info.version}$build';
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadLocalPrefs() async {
@@ -1620,11 +1637,50 @@ class _SettingsScreenState extends State<SettingsScreen>
 
                     const SizedBox(height: 20),
 
-                    // --- 6. 지원 및 피드백 ---
+                    // --- 6. 지원 및 앱 정보 ---
                     _buildSectionGroup(
                       context: context,
-                      title: '지원 및 피드백',
+                      title: '지원 및 앱 정보',
                       children: [
+                        ListTile(
+                          key: const ValueKey('settings_replay_onboarding_tile'),
+                          leading: Icon(
+                            Icons.auto_awesome_outlined,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          title: const Text(
+                            '사용 가이드 (튜토리얼) 다시 보기',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            '캘린더 드래그 · 리프레시 · 상황 체크리스트 안내',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: Icon(
+                            Icons.chevron_right,
+                            color: palette.inkMuted,
+                          ),
+                          onTap: () {
+                            if (widget.onShowOnboarding != null) {
+                              widget.onShowOnboarding!.call();
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (routeContext) =>
+                                      BygoOnboardingScreen(
+                                    isReplay: true,
+                                    onFinish: () =>
+                                        Navigator.of(routeContext).pop(),
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                        Divider(height: 1, color: palette.hairline),
                         ListTile(
                           key: const ValueKey('settings_bug_report_tile'),
                           leading: Icon(
@@ -1648,6 +1704,76 @@ class _SettingsScreenState extends State<SettingsScreen>
                           ),
                           onTap: () => _showBugReportDialog(context),
                         ),
+                        Divider(height: 1, color: palette.hairline),
+                        ListTile(
+                          key: const ValueKey('settings_privacy_policy_tile'),
+                          leading: Icon(
+                            Icons.privacy_tip_outlined,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          title: const Text(
+                            '개인정보처리방침',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            '로컬 저장 및 Google 계정 연동 데이터 안내',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: Icon(
+                            Icons.chevron_right,
+                            color: palette.inkMuted,
+                          ),
+                          onTap: () => _showPrivacyPolicyDialog(context),
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        ListTile(
+                          key: const ValueKey('settings_licenses_tile'),
+                          leading: Icon(
+                            Icons.description_outlined,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          title: const Text(
+                            '오픈소스 라이선스',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          trailing: Icon(
+                            Icons.chevron_right,
+                            color: palette.inkMuted,
+                          ),
+                          onTap: () => showLicensePage(
+                            context: context,
+                            applicationName: 'bygo',
+                            applicationVersion: _appVersionLabel,
+                          ),
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        ListTile(
+                          leading: Icon(
+                            Icons.info_outline,
+                            color: palette.inkMuted,
+                          ),
+                          title: const Text(
+                            '앱 버전',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          trailing: Text(
+                            'v$_appVersionLabel',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: palette.inkMuted,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ],
@@ -1657,6 +1783,55 @@ class _SettingsScreenState extends State<SettingsScreen>
           },
         );
       },
+    );
+  }
+
+  Future<void> _showPrivacyPolicyDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.privacy_tip_outlined),
+            SizedBox(width: 8),
+            Text('개인정보처리방침'),
+          ],
+        ),
+        content: const SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              '시행일: 2026년 12월 29일\n\n'
+              'Bygo(이하 "앱")는 오프라인 우선(Offline-first) 방식으로 동작하며, '
+              '별도의 개발자 서버에 사용자의 개인정보를 수집·저장하지 않습니다.\n\n'
+              '1. 수집 및 처리하는 정보\n'
+              '• 기기 내 로컬 저장 데이터: 일정, 할 일, 리프레시 태스크, 외출 체크리스트, '
+              '테마 및 알림 설정은 사용자 기기 내부에만 저장됩니다.\n'
+              '• Google 계정 연동(선택): 사용자가 직접 연동한 경우 Google Calendar(일정 동기화), '
+              'Google Tasks(할 일 동기화), Google Drive(drive.appdata 앱 전용 백업/복원) '
+              '범위에 한해 접근합니다.\n'
+              '• 버그 리포트(선택): 사용자가 직접 문의 메일을 보낼 때 앱 버전·OS·기기 모델명이 '
+              '본문에 포함될 수 있으며 사용자 전송 시에만 전달됩니다.\n\n'
+              '2. 제3자 제공 및 Google API 정책 준수\n'
+              '• 사용자 데이터를 제3자에게 판매·제공하지 않으며 광고 SDK나 추적 도구를 사용하지 않습니다.\n'
+              '• Google API를 통해 수신한 정보의 사용은 제한적 사용(Limited Use) 요구사항을 포함하여 '
+              'Google API Services User Data Policy를 준수합니다.\n\n'
+              '3. 데이터 보관 및 삭제\n'
+              '• 앱 삭제 시 로컬 데이터가 삭제되며, 앱 내 연동 해제 또는 Google 계정 설정에서 '
+              '권한 철회 및 드라이브 앱 백업 데이터를 삭제할 수 있습니다.\n\n'
+              '4. 문의처\n'
+              '• 개발자 이메일: dlrmsah0603@gmail.com',
+              style: TextStyle(fontSize: 13, height: 1.55),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('닫기'),
+          ),
+        ],
+      ),
     );
   }
 

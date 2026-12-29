@@ -1,4 +1,4 @@
-package com.example.projectbygo
+package com.nemo.bygo
 
 import android.app.UiModeManager
 import android.content.ComponentName

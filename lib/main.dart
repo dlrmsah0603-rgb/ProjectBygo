@@ -19,6 +19,7 @@ import 'services/google_sync_service.dart';
 import 'services/native_theme_service.dart';
 import 'services/storage_service.dart';
 import 'theme/app_theme.dart';
+import 'widgets/bygo_onboarding_screen.dart';
 import 'widgets/bygo_splash_screen.dart';
 
 void main() {
@@ -52,6 +53,7 @@ void main() {
   runApp(
     BygoApp(
       storageService: storage,
+      showOnboardingOnFirstLaunch: true,
     ),
   );
 }
@@ -95,6 +97,7 @@ class BygoApp extends StatefulWidget {
   final StorageService? storageService;
   final Future<bool> Function()? initNotificationsOverride;
   final Duration startupLoadTimeout;
+  final bool showOnboardingOnFirstLaunch;
 
   const BygoApp({
     super.key,
@@ -103,6 +106,7 @@ class BygoApp extends StatefulWidget {
     this.storageService,
     this.initNotificationsOverride,
     this.startupLoadTimeout = const Duration(seconds: 4),
+    this.showOnboardingOnFirstLaunch = false,
   });
 
   @override
@@ -136,6 +140,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
   int? _programmaticTargetPage;
   String? _lastHomeWidgetDigest;
   bool _isLoaded = false;
+  bool _onboardingCompleted = true;
   bool _storageLoadFailed = false;
   bool _hasRequestedStartupNotifPermissions = false;
   int _loadGeneration = 0;
@@ -448,6 +453,7 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
             _googleConnectedEmail = SettingsScreen.googleEmailNotifier.value;
             _selectedSituationId ??=
                 situations.isNotEmpty ? situations.first.id : null;
+            _onboardingCompleted = loadedSnapshot.onboardingCompleted;
             _storageLoadFailed = false;
             _isLoaded = true;
           });
@@ -1498,7 +1504,14 @@ class _BygoAppState extends State<BygoApp> with WidgetsBindingObserver {
       darkTheme: _buildTheme(Brightness.dark),
       home: !_isLoaded
           ? const BygoSplashScreen()
-          : Builder(
+          : (widget.showOnboardingOnFirstLaunch && !_onboardingCompleted)
+              ? BygoOnboardingScreen(
+                  onFinish: () {
+                    setState(() => _onboardingCompleted = true);
+                    unawaited(_storage.saveOnboardingCompleted(true));
+                  },
+                )
+              : Builder(
               builder: (innerContext) => PopScope(
                 canPop: false,
                 onPopInvokedWithResult: (didPop, result) {
