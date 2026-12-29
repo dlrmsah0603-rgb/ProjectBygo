@@ -271,6 +271,18 @@ class _SettingsScreenState extends State<SettingsScreen>
     _loadAppVersion();
   }
 
+  @override
+  void didUpdateWidget(covariant SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.autoResetDaily != oldWidget.autoResetDaily) {
+      _localAutoResetDaily = widget.autoResetDaily;
+    }
+    if (widget.dailyResetTime != oldWidget.dailyResetTime &&
+        _hourOptions.contains(widget.dailyResetTime)) {
+      _localDailyResetTime = widget.dailyResetTime;
+    }
+  }
+
   Future<void> _loadAppVersion() async {
     try {
       final info = await PackageInfo.fromPlatform();
