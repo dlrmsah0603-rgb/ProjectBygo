@@ -68,6 +68,9 @@ class CalendarScreen extends StatefulWidget {
 
 class _CalendarScreenState extends State<CalendarScreen>
     with AutomaticKeepAliveClientMixin<CalendarScreen> {
+  static const int _minCalendarYear = 1950;
+  static const int _maxCalendarYear = 2077;
+  static const int _yearsPerGridPage = 16;
   static const List<String> _weekdayLabels = [
     '월',
     '화',
@@ -665,8 +668,8 @@ class _CalendarScreenState extends State<CalendarScreen>
                                 final picked = await showDatePicker(
                                   context: ctx,
                                   initialDate: startDate,
-                                  firstDate: DateTime(2020),
-                                  lastDate: DateTime(2035),
+                                  firstDate: DateTime(_minCalendarYear),
+                                  lastDate: DateTime(_maxCalendarYear),
                                 );
                                 if (picked != null) {
                                   final normPicked = DateTime(
@@ -768,7 +771,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   context: ctx,
                                   initialDate: endDate ?? startDate,
                                   firstDate: startDate,
-                                  lastDate: DateTime(2035),
+                                  lastDate: DateTime(_maxCalendarYear),
                                 );
                                 if (picked != null) {
                                   final normPicked = DateTime(
@@ -1166,7 +1169,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                                   context: ctx,
                                   initialDate: repeatEndDate,
                                   firstDate: startDate,
-                                  lastDate: DateTime(2035),
+                                  lastDate: DateTime(_maxCalendarYear),
                                 );
                                 if (picked != null) {
                                   setDialogState(() => repeatEndDate = picked);
@@ -1463,6 +1466,367 @@ class _CalendarScreenState extends State<CalendarScreen>
         );
       },
     );
+  }
+
+  Future<void> _showMonthYearPickerSheet(DateTime initialFocusedDay) async {
+    HapticFeedback.selectionClick();
+    final now = DateTime.now();
+    int displayYear =
+        initialFocusedDay.year.clamp(_minCalendarYear, _maxCalendarYear);
+    bool isSelectingYear = false;
+    final totalYearPages =
+        ((_maxCalendarYear - _minCalendarYear + 1) / _yearsPerGridPage).ceil();
+    int yearPageIndex =
+        ((displayYear - _minCalendarYear) ~/ _yearsPerGridPage)
+            .clamp(0, totalYearPages - 1);
+    final yearPageController = PageController(initialPage: yearPageIndex);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final scheme = Theme.of(ctx).colorScheme;
+            final palette = ctx.bygoPalette;
+            final pageStartYear =
+                _minCalendarYear + (yearPageIndex * _yearsPerGridPage);
+            final pageEndYear =
+                (pageStartYear + _yearsPerGridPage - 1).clamp(
+              _minCalendarYear,
+              _maxCalendarYear,
+            );
+            final canGoPrev = isSelectingYear
+                ? yearPageIndex > 0
+                : displayYear > _minCalendarYear;
+            final canGoNext = isSelectingYear
+                ? yearPageIndex < totalYearPages - 1
+                : displayYear < _maxCalendarYear;
+
+            return SafeArea(
+              top: false,
+              child: Padding(
+                key: const ValueKey('month_year_picker_sheet'),
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          key: const ValueKey('month_year_prev_year_button'),
+                          tooltip: isSelectingYear ? '이전 연도 범위' : '이전 연도',
+                          onPressed: canGoPrev
+                              ? () {
+                                  HapticFeedback.selectionClick();
+                                  if (isSelectingYear) {
+                                    yearPageController.previousPage(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                    );
+                                  } else {
+                                    setSheetState(() {
+                                      displayYear--;
+                                      yearPageIndex =
+                                          (displayYear - _minCalendarYear) ~/
+                                              _yearsPerGridPage;
+                                    });
+                                  }
+                                }
+                              : null,
+                          icon: const Icon(Icons.chevron_left),
+                        ),
+                        InkWell(
+                          key: const ValueKey('month_year_toggle_year_button'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setSheetState(() {
+                              isSelectingYear = !isSelectingYear;
+                              if (isSelectingYear) {
+                                yearPageIndex =
+                                    ((displayYear - _minCalendarYear) ~/
+                                            _yearsPerGridPage)
+                                        .clamp(0, totalYearPages - 1);
+                              }
+                            });
+                            if (isSelectingYear) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (yearPageController.hasClients) {
+                                  yearPageController.jumpToPage(yearPageIndex);
+                                }
+                              });
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  isSelectingYear
+                                      ? '$pageStartYear–$pageEndYear'
+                                      : '$displayYear년',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w700,
+                                    color: palette.inkPrimary,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  isSelectingYear
+                                      ? Icons.keyboard_arrow_up
+                                      : Icons.keyboard_arrow_down,
+                                  size: 20,
+                                  color: palette.inkSecondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          key: const ValueKey('month_year_next_year_button'),
+                          tooltip: isSelectingYear ? '다음 연도 범위' : '다음 연도',
+                          onPressed: canGoNext
+                              ? () {
+                                  HapticFeedback.selectionClick();
+                                  if (isSelectingYear) {
+                                    yearPageController.nextPage(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                    );
+                                  } else {
+                                    setSheetState(() {
+                                      displayYear++;
+                                      yearPageIndex =
+                                          (displayYear - _minCalendarYear) ~/
+                                              _yearsPerGridPage;
+                                    });
+                                  }
+                                }
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          key: const ValueKey('month_year_this_month_button'),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            final clampedYear =
+                                now.year.clamp(_minCalendarYear, _maxCalendarYear);
+                            Navigator.pop(ctx);
+                            setState(() {
+                              _focusedDay =
+                                  DateTime(clampedYear, now.month, now.day);
+                            });
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor: scheme.primary,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            '이번 달',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (!isSelectingYear)
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: 12,
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 1.9,
+                        ),
+                        itemBuilder: (context, index) {
+                          final month = index + 1;
+                          final isFocusedMonth =
+                              displayYear == _focusedDay.year &&
+                                  month == _focusedDay.month;
+                          final isCurrentMonth =
+                              displayYear == now.year && month == now.month;
+
+                          return Material(
+                            color: isFocusedMonth
+                                ? scheme.primary
+                                : palette.subtleSurface,
+                            borderRadius: BorderRadius.circular(12),
+                            child: InkWell(
+                              key: ValueKey('month_year_month_$month'),
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                Navigator.pop(ctx);
+                                setState(() {
+                                  _focusedDay = DateTime(displayYear, month, 1);
+                                });
+                              },
+                              child: Container(
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: (!isFocusedMonth && isCurrentMonth)
+                                      ? Border.all(
+                                          color: scheme.primary,
+                                          width: 1.4,
+                                        )
+                                      : null,
+                                ),
+                                child: Text(
+                                  '$month월',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight:
+                                        (isFocusedMonth || isCurrentMonth)
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                    color: isFocusedMonth
+                                        ? scheme.onPrimary
+                                        : (isCurrentMonth
+                                            ? scheme.primary
+                                            : palette.inkPrimary),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      )
+                    else
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            height: 208,
+                            child: PageView.builder(
+                              key: const ValueKey('month_year_year_pager'),
+                              controller: yearPageController,
+                              itemCount: totalYearPages,
+                              onPageChanged: (page) {
+                                setSheetState(() => yearPageIndex = page);
+                              },
+                              itemBuilder: (context, pageIdx) {
+                                final startY = _minCalendarYear +
+                                    (pageIdx * _yearsPerGridPage);
+                                return GridView.builder(
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  itemCount: _yearsPerGridPage,
+                                  gridDelegate:
+                                      const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 4,
+                                    mainAxisSpacing: 8,
+                                    crossAxisSpacing: 8,
+                                    mainAxisExtent: 46,
+                                  ),
+                                  itemBuilder: (context, index) {
+                                    final year = startY + index;
+                                    final isSelectedYear = year == displayYear;
+                                    final isCurrentYear = year == now.year;
+
+                                    return Material(
+                                      color: isSelectedYear
+                                          ? scheme.primary
+                                          : palette.subtleSurface,
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: InkWell(
+                                        key: ValueKey('month_year_year_$year'),
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          setSheetState(() {
+                                            displayYear = year;
+                                            isSelectingYear = false;
+                                          });
+                                        },
+                                        child: Container(
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: (!isSelectedYear &&
+                                                    isCurrentYear)
+                                                ? Border.all(
+                                                    color: scheme.primary,
+                                                    width: 1.4,
+                                                  )
+                                                : null,
+                                          ),
+                                          child: Text(
+                                            '$year',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: (isSelectedYear ||
+                                                      isCurrentYear)
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: isSelectedYear
+                                                  ? scheme.onPrimary
+                                                  : (isCurrentYear
+                                                      ? scheme.primary
+                                                      : palette.inkPrimary),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: List.generate(totalYearPages, (idx) {
+                              final active = idx == yearPageIndex;
+                              return AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                margin:
+                                    const EdgeInsets.symmetric(horizontal: 3),
+                                width: active ? 16 : 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? scheme.primary
+                                      : palette.hairline,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              );
+                            }),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    yearPageController.dispose();
   }
 
   void _showLinkedChecklistSheet(
@@ -2589,8 +2953,8 @@ class _CalendarScreenState extends State<CalendarScreen>
                           curve: Curves.easeOutCubic,
                           height: effectiveHeight,
                           child: TableCalendar<Object>(
-                            firstDay: DateTime.utc(2020, 1, 1),
-                            lastDay: DateTime.utc(2035, 12, 31),
+                            firstDay: DateTime.utc(_minCalendarYear, 1, 1),
+                            lastDay: DateTime.utc(_maxCalendarYear, 12, 31),
                             focusedDay: _focusedDay,
                             calendarFormat: effectiveFormat,
                             selectedDayPredicate: (day) =>
@@ -2620,6 +2984,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                               headerPadding:
                                   EdgeInsets.symmetric(vertical: 4.0),
                             ),
+                            onHeaderTapped: _showMonthYearPickerSheet,
                             calendarStyle: const CalendarStyle(
                               canMarkersOverflow: true,
                             ),

@@ -68,8 +68,358 @@ class KoreanHolidayService {
 
   final Map<int, Map<String, KoreanHoliday>> _cache = {};
 
-  /// 2020~2035 음력 기반 공휴일(설날 당일, 부처님오신날, 추석 당일)의 양력 날짜 테이블.
+  /// 1950~2077 음력 기반 공휴일(설날 당일, 부처님오신날, 추석 당일)의 양력 날짜 테이블.
   static final Map<int, _LunarYearDates> _lunarTable = {
+    1950: _LunarYearDates(
+      seollal: DateTime(1950, 2, 17),
+      buddhaBirthday: DateTime(1950, 5, 24),
+      chuseok: DateTime(1950, 9, 26),
+    ),
+    1951: _LunarYearDates(
+      seollal: DateTime(1951, 2, 6),
+      buddhaBirthday: DateTime(1951, 5, 13),
+      chuseok: DateTime(1951, 9, 15),
+    ),
+    1952: _LunarYearDates(
+      seollal: DateTime(1952, 1, 27),
+      buddhaBirthday: DateTime(1952, 5, 1),
+      chuseok: DateTime(1952, 10, 3),
+    ),
+    1953: _LunarYearDates(
+      seollal: DateTime(1953, 2, 14),
+      buddhaBirthday: DateTime(1953, 5, 20),
+      chuseok: DateTime(1953, 9, 22),
+    ),
+    1954: _LunarYearDates(
+      seollal: DateTime(1954, 2, 4),
+      buddhaBirthday: DateTime(1954, 5, 10),
+      chuseok: DateTime(1954, 9, 11),
+    ),
+    1955: _LunarYearDates(
+      seollal: DateTime(1955, 1, 24),
+      buddhaBirthday: DateTime(1955, 5, 29),
+      chuseok: DateTime(1955, 9, 30),
+    ),
+    1956: _LunarYearDates(
+      seollal: DateTime(1956, 2, 12),
+      buddhaBirthday: DateTime(1956, 5, 17),
+      chuseok: DateTime(1956, 9, 19),
+    ),
+    1957: _LunarYearDates(
+      seollal: DateTime(1957, 1, 31),
+      buddhaBirthday: DateTime(1957, 5, 7),
+      chuseok: DateTime(1957, 9, 8),
+    ),
+    1958: _LunarYearDates(
+      seollal: DateTime(1958, 2, 19),
+      buddhaBirthday: DateTime(1958, 5, 26),
+      chuseok: DateTime(1958, 9, 27),
+    ),
+    1959: _LunarYearDates(
+      seollal: DateTime(1959, 2, 8),
+      buddhaBirthday: DateTime(1959, 5, 15),
+      chuseok: DateTime(1959, 9, 17),
+    ),
+    1960: _LunarYearDates(
+      seollal: DateTime(1960, 1, 28),
+      buddhaBirthday: DateTime(1960, 5, 3),
+      chuseok: DateTime(1960, 10, 5),
+    ),
+    1961: _LunarYearDates(
+      seollal: DateTime(1961, 2, 15),
+      buddhaBirthday: DateTime(1961, 5, 22),
+      chuseok: DateTime(1961, 9, 24),
+    ),
+    1962: _LunarYearDates(
+      seollal: DateTime(1962, 2, 5),
+      buddhaBirthday: DateTime(1962, 5, 11),
+      chuseok: DateTime(1962, 9, 13),
+    ),
+    1963: _LunarYearDates(
+      seollal: DateTime(1963, 1, 25),
+      buddhaBirthday: DateTime(1963, 5, 1),
+      chuseok: DateTime(1963, 10, 2),
+    ),
+    1964: _LunarYearDates(
+      seollal: DateTime(1964, 2, 13),
+      buddhaBirthday: DateTime(1964, 5, 19),
+      chuseok: DateTime(1964, 9, 20),
+    ),
+    1965: _LunarYearDates(
+      seollal: DateTime(1965, 2, 2),
+      buddhaBirthday: DateTime(1965, 5, 8),
+      chuseok: DateTime(1965, 9, 10),
+    ),
+    1966: _LunarYearDates(
+      seollal: DateTime(1966, 1, 22),
+      buddhaBirthday: DateTime(1966, 5, 27),
+      chuseok: DateTime(1966, 9, 29),
+    ),
+    1967: _LunarYearDates(
+      seollal: DateTime(1967, 2, 9),
+      buddhaBirthday: DateTime(1967, 5, 16),
+      chuseok: DateTime(1967, 9, 18),
+    ),
+    1968: _LunarYearDates(
+      seollal: DateTime(1968, 1, 30),
+      buddhaBirthday: DateTime(1968, 5, 5),
+      chuseok: DateTime(1968, 10, 6),
+    ),
+    1969: _LunarYearDates(
+      seollal: DateTime(1969, 2, 17),
+      buddhaBirthday: DateTime(1969, 5, 23),
+      chuseok: DateTime(1969, 9, 26),
+    ),
+    1970: _LunarYearDates(
+      seollal: DateTime(1970, 2, 6),
+      buddhaBirthday: DateTime(1970, 5, 12),
+      chuseok: DateTime(1970, 9, 15),
+    ),
+    1971: _LunarYearDates(
+      seollal: DateTime(1971, 1, 27),
+      buddhaBirthday: DateTime(1971, 5, 2),
+      chuseok: DateTime(1971, 10, 3),
+    ),
+    1972: _LunarYearDates(
+      seollal: DateTime(1972, 2, 15),
+      buddhaBirthday: DateTime(1972, 5, 20),
+      chuseok: DateTime(1972, 9, 22),
+    ),
+    1973: _LunarYearDates(
+      seollal: DateTime(1973, 2, 3),
+      buddhaBirthday: DateTime(1973, 5, 10),
+      chuseok: DateTime(1973, 9, 11),
+    ),
+    1974: _LunarYearDates(
+      seollal: DateTime(1974, 1, 23),
+      buddhaBirthday: DateTime(1974, 4, 29),
+      chuseok: DateTime(1974, 9, 30),
+    ),
+    1975: _LunarYearDates(
+      seollal: DateTime(1975, 2, 11),
+      buddhaBirthday: DateTime(1975, 5, 18),
+      chuseok: DateTime(1975, 9, 20),
+    ),
+    1976: _LunarYearDates(
+      seollal: DateTime(1976, 1, 31),
+      buddhaBirthday: DateTime(1976, 5, 6),
+      chuseok: DateTime(1976, 9, 8),
+    ),
+    1977: _LunarYearDates(
+      seollal: DateTime(1977, 2, 18),
+      buddhaBirthday: DateTime(1977, 5, 25),
+      chuseok: DateTime(1977, 9, 27),
+    ),
+    1978: _LunarYearDates(
+      seollal: DateTime(1978, 2, 7),
+      buddhaBirthday: DateTime(1978, 5, 14),
+      chuseok: DateTime(1978, 9, 17),
+    ),
+    1979: _LunarYearDates(
+      seollal: DateTime(1979, 1, 28),
+      buddhaBirthday: DateTime(1979, 5, 3),
+      chuseok: DateTime(1979, 10, 5),
+    ),
+    1980: _LunarYearDates(
+      seollal: DateTime(1980, 2, 16),
+      buddhaBirthday: DateTime(1980, 5, 21),
+      chuseok: DateTime(1980, 9, 23),
+    ),
+    1981: _LunarYearDates(
+      seollal: DateTime(1981, 2, 5),
+      buddhaBirthday: DateTime(1981, 5, 11),
+      chuseok: DateTime(1981, 9, 12),
+    ),
+    1982: _LunarYearDates(
+      seollal: DateTime(1982, 1, 25),
+      buddhaBirthday: DateTime(1982, 5, 1),
+      chuseok: DateTime(1982, 10, 1),
+    ),
+    1983: _LunarYearDates(
+      seollal: DateTime(1983, 2, 13),
+      buddhaBirthday: DateTime(1983, 5, 20),
+      chuseok: DateTime(1983, 9, 21),
+    ),
+    1984: _LunarYearDates(
+      seollal: DateTime(1984, 2, 2),
+      buddhaBirthday: DateTime(1984, 5, 8),
+      chuseok: DateTime(1984, 9, 10),
+    ),
+    1985: _LunarYearDates(
+      seollal: DateTime(1985, 1, 21),
+      buddhaBirthday: DateTime(1985, 4, 27),
+      chuseok: DateTime(1985, 8, 30),
+    ),
+    1986: _LunarYearDates(
+      seollal: DateTime(1986, 2, 9),
+      buddhaBirthday: DateTime(1986, 5, 16),
+      chuseok: DateTime(1986, 9, 18),
+    ),
+    1987: _LunarYearDates(
+      seollal: DateTime(1987, 1, 29),
+      buddhaBirthday: DateTime(1987, 5, 5),
+      chuseok: DateTime(1987, 10, 7),
+    ),
+    1988: _LunarYearDates(
+      seollal: DateTime(1988, 2, 18),
+      buddhaBirthday: DateTime(1988, 5, 23),
+      chuseok: DateTime(1988, 9, 25),
+    ),
+    1989: _LunarYearDates(
+      seollal: DateTime(1989, 2, 6),
+      buddhaBirthday: DateTime(1989, 5, 12),
+      chuseok: DateTime(1989, 9, 14),
+    ),
+    1990: _LunarYearDates(
+      seollal: DateTime(1990, 1, 27),
+      buddhaBirthday: DateTime(1990, 5, 2),
+      chuseok: DateTime(1990, 10, 3),
+    ),
+    1991: _LunarYearDates(
+      seollal: DateTime(1991, 2, 15),
+      buddhaBirthday: DateTime(1991, 5, 21),
+      chuseok: DateTime(1991, 9, 22),
+    ),
+    1992: _LunarYearDates(
+      seollal: DateTime(1992, 2, 4),
+      buddhaBirthday: DateTime(1992, 5, 10),
+      chuseok: DateTime(1992, 9, 11),
+    ),
+    1993: _LunarYearDates(
+      seollal: DateTime(1993, 1, 23),
+      buddhaBirthday: DateTime(1993, 5, 28),
+      chuseok: DateTime(1993, 9, 30),
+    ),
+    1994: _LunarYearDates(
+      seollal: DateTime(1994, 2, 10),
+      buddhaBirthday: DateTime(1994, 5, 18),
+      chuseok: DateTime(1994, 9, 20),
+    ),
+    1995: _LunarYearDates(
+      seollal: DateTime(1995, 1, 31),
+      buddhaBirthday: DateTime(1995, 5, 7),
+      chuseok: DateTime(1995, 9, 9),
+    ),
+    1996: _LunarYearDates(
+      seollal: DateTime(1996, 2, 19),
+      buddhaBirthday: DateTime(1996, 5, 24),
+      chuseok: DateTime(1996, 9, 27),
+    ),
+    1997: _LunarYearDates(
+      seollal: DateTime(1997, 2, 8),
+      buddhaBirthday: DateTime(1997, 5, 14),
+      chuseok: DateTime(1997, 9, 16),
+    ),
+    1998: _LunarYearDates(
+      seollal: DateTime(1998, 1, 28),
+      buddhaBirthday: DateTime(1998, 5, 3),
+      chuseok: DateTime(1998, 10, 5),
+    ),
+    1999: _LunarYearDates(
+      seollal: DateTime(1999, 2, 16),
+      buddhaBirthday: DateTime(1999, 5, 22),
+      chuseok: DateTime(1999, 9, 24),
+    ),
+    2000: _LunarYearDates(
+      seollal: DateTime(2000, 2, 5),
+      buddhaBirthday: DateTime(2000, 5, 11),
+      chuseok: DateTime(2000, 9, 12),
+    ),
+    2001: _LunarYearDates(
+      seollal: DateTime(2001, 1, 24),
+      buddhaBirthday: DateTime(2001, 5, 1),
+      chuseok: DateTime(2001, 10, 1),
+    ),
+    2002: _LunarYearDates(
+      seollal: DateTime(2002, 2, 12),
+      buddhaBirthday: DateTime(2002, 5, 19),
+      chuseok: DateTime(2002, 9, 21),
+    ),
+    2003: _LunarYearDates(
+      seollal: DateTime(2003, 2, 1),
+      buddhaBirthday: DateTime(2003, 5, 8),
+      chuseok: DateTime(2003, 9, 11),
+    ),
+    2004: _LunarYearDates(
+      seollal: DateTime(2004, 1, 22),
+      buddhaBirthday: DateTime(2004, 5, 26),
+      chuseok: DateTime(2004, 9, 28),
+    ),
+    2005: _LunarYearDates(
+      seollal: DateTime(2005, 2, 9),
+      buddhaBirthday: DateTime(2005, 5, 15),
+      chuseok: DateTime(2005, 9, 18),
+    ),
+    2006: _LunarYearDates(
+      seollal: DateTime(2006, 1, 29),
+      buddhaBirthday: DateTime(2006, 5, 5),
+      chuseok: DateTime(2006, 10, 6),
+    ),
+    2007: _LunarYearDates(
+      seollal: DateTime(2007, 2, 18),
+      buddhaBirthday: DateTime(2007, 5, 24),
+      chuseok: DateTime(2007, 9, 25),
+    ),
+    2008: _LunarYearDates(
+      seollal: DateTime(2008, 2, 7),
+      buddhaBirthday: DateTime(2008, 5, 12),
+      chuseok: DateTime(2008, 9, 14),
+    ),
+    2009: _LunarYearDates(
+      seollal: DateTime(2009, 1, 26),
+      buddhaBirthday: DateTime(2009, 5, 2),
+      chuseok: DateTime(2009, 10, 3),
+    ),
+    2010: _LunarYearDates(
+      seollal: DateTime(2010, 2, 14),
+      buddhaBirthday: DateTime(2010, 5, 21),
+      chuseok: DateTime(2010, 9, 22),
+    ),
+    2011: _LunarYearDates(
+      seollal: DateTime(2011, 2, 3),
+      buddhaBirthday: DateTime(2011, 5, 10),
+      chuseok: DateTime(2011, 9, 12),
+    ),
+    2012: _LunarYearDates(
+      seollal: DateTime(2012, 1, 23),
+      buddhaBirthday: DateTime(2012, 5, 28),
+      chuseok: DateTime(2012, 9, 30),
+    ),
+    2013: _LunarYearDates(
+      seollal: DateTime(2013, 2, 10),
+      buddhaBirthday: DateTime(2013, 5, 17),
+      chuseok: DateTime(2013, 9, 19),
+    ),
+    2014: _LunarYearDates(
+      seollal: DateTime(2014, 1, 31),
+      buddhaBirthday: DateTime(2014, 5, 6),
+      chuseok: DateTime(2014, 9, 8),
+    ),
+    2015: _LunarYearDates(
+      seollal: DateTime(2015, 2, 19),
+      buddhaBirthday: DateTime(2015, 5, 25),
+      chuseok: DateTime(2015, 9, 27),
+    ),
+    2016: _LunarYearDates(
+      seollal: DateTime(2016, 2, 8),
+      buddhaBirthday: DateTime(2016, 5, 14),
+      chuseok: DateTime(2016, 9, 15),
+    ),
+    2017: _LunarYearDates(
+      seollal: DateTime(2017, 1, 28),
+      buddhaBirthday: DateTime(2017, 5, 3),
+      chuseok: DateTime(2017, 10, 4),
+    ),
+    2018: _LunarYearDates(
+      seollal: DateTime(2018, 2, 16),
+      buddhaBirthday: DateTime(2018, 5, 22),
+      chuseok: DateTime(2018, 9, 24),
+    ),
+    2019: _LunarYearDates(
+      seollal: DateTime(2019, 2, 5),
+      buddhaBirthday: DateTime(2019, 5, 12),
+      chuseok: DateTime(2019, 9, 13),
+    ),
     2020: _LunarYearDates(
       seollal: DateTime(2020, 1, 25),
       buddhaBirthday: DateTime(2020, 4, 30),
@@ -149,6 +499,216 @@ class KoreanHolidayService {
       seollal: DateTime(2035, 2, 8),
       buddhaBirthday: DateTime(2035, 5, 15),
       chuseok: DateTime(2035, 9, 16),
+    ),
+    2036: _LunarYearDates(
+      seollal: DateTime(2036, 1, 28),
+      buddhaBirthday: DateTime(2036, 5, 3),
+      chuseok: DateTime(2036, 10, 4),
+    ),
+    2037: _LunarYearDates(
+      seollal: DateTime(2037, 2, 15),
+      buddhaBirthday: DateTime(2037, 5, 22),
+      chuseok: DateTime(2037, 9, 24),
+    ),
+    2038: _LunarYearDates(
+      seollal: DateTime(2038, 2, 4),
+      buddhaBirthday: DateTime(2038, 5, 11),
+      chuseok: DateTime(2038, 9, 13),
+    ),
+    2039: _LunarYearDates(
+      seollal: DateTime(2039, 1, 24),
+      buddhaBirthday: DateTime(2039, 4, 30),
+      chuseok: DateTime(2039, 10, 2),
+    ),
+    2040: _LunarYearDates(
+      seollal: DateTime(2040, 2, 12),
+      buddhaBirthday: DateTime(2040, 5, 18),
+      chuseok: DateTime(2040, 9, 21),
+    ),
+    2041: _LunarYearDates(
+      seollal: DateTime(2041, 2, 1),
+      buddhaBirthday: DateTime(2041, 5, 7),
+      chuseok: DateTime(2041, 9, 10),
+    ),
+    2042: _LunarYearDates(
+      seollal: DateTime(2042, 1, 22),
+      buddhaBirthday: DateTime(2042, 5, 26),
+      chuseok: DateTime(2042, 9, 28),
+    ),
+    2043: _LunarYearDates(
+      seollal: DateTime(2043, 2, 10),
+      buddhaBirthday: DateTime(2043, 5, 16),
+      chuseok: DateTime(2043, 9, 17),
+    ),
+    2044: _LunarYearDates(
+      seollal: DateTime(2044, 1, 30),
+      buddhaBirthday: DateTime(2044, 5, 5),
+      chuseok: DateTime(2044, 10, 5),
+    ),
+    2045: _LunarYearDates(
+      seollal: DateTime(2045, 2, 17),
+      buddhaBirthday: DateTime(2045, 5, 24),
+      chuseok: DateTime(2045, 9, 25),
+    ),
+    2046: _LunarYearDates(
+      seollal: DateTime(2046, 2, 6),
+      buddhaBirthday: DateTime(2046, 5, 13),
+      chuseok: DateTime(2046, 9, 15),
+    ),
+    2047: _LunarYearDates(
+      seollal: DateTime(2047, 1, 26),
+      buddhaBirthday: DateTime(2047, 5, 2),
+      chuseok: DateTime(2047, 10, 4),
+    ),
+    2048: _LunarYearDates(
+      seollal: DateTime(2048, 2, 14),
+      buddhaBirthday: DateTime(2048, 5, 20),
+      chuseok: DateTime(2048, 9, 22),
+    ),
+    2049: _LunarYearDates(
+      seollal: DateTime(2049, 2, 2),
+      buddhaBirthday: DateTime(2049, 5, 9),
+      chuseok: DateTime(2049, 9, 11),
+    ),
+    2050: _LunarYearDates(
+      seollal: DateTime(2050, 1, 23),
+      buddhaBirthday: DateTime(2050, 5, 28),
+      chuseok: DateTime(2050, 9, 30),
+    ),
+    2051: _LunarYearDates(
+      seollal: DateTime(2051, 2, 11),
+      buddhaBirthday: DateTime(2051, 5, 17),
+      chuseok: DateTime(2051, 9, 19),
+    ),
+    2052: _LunarYearDates(
+      seollal: DateTime(2052, 2, 1),
+      buddhaBirthday: DateTime(2052, 5, 6),
+      chuseok: DateTime(2052, 9, 7),
+    ),
+    2053: _LunarYearDates(
+      seollal: DateTime(2053, 2, 19),
+      buddhaBirthday: DateTime(2053, 5, 25),
+      chuseok: DateTime(2053, 9, 26),
+    ),
+    2054: _LunarYearDates(
+      seollal: DateTime(2054, 2, 8),
+      buddhaBirthday: DateTime(2054, 5, 15),
+      chuseok: DateTime(2054, 9, 16),
+    ),
+    2055: _LunarYearDates(
+      seollal: DateTime(2055, 1, 28),
+      buddhaBirthday: DateTime(2055, 5, 4),
+      chuseok: DateTime(2055, 10, 5),
+    ),
+    2056: _LunarYearDates(
+      seollal: DateTime(2056, 2, 15),
+      buddhaBirthday: DateTime(2056, 5, 22),
+      chuseok: DateTime(2056, 9, 24),
+    ),
+    2057: _LunarYearDates(
+      seollal: DateTime(2057, 2, 4),
+      buddhaBirthday: DateTime(2057, 5, 11),
+      chuseok: DateTime(2057, 9, 13),
+    ),
+    2058: _LunarYearDates(
+      seollal: DateTime(2058, 1, 24),
+      buddhaBirthday: DateTime(2058, 4, 30),
+      chuseok: DateTime(2058, 10, 2),
+    ),
+    2059: _LunarYearDates(
+      seollal: DateTime(2059, 2, 12),
+      buddhaBirthday: DateTime(2059, 5, 19),
+      chuseok: DateTime(2059, 9, 21),
+    ),
+    2060: _LunarYearDates(
+      seollal: DateTime(2060, 2, 2),
+      buddhaBirthday: DateTime(2060, 5, 7),
+      chuseok: DateTime(2060, 9, 9),
+    ),
+    2061: _LunarYearDates(
+      seollal: DateTime(2061, 1, 22),
+      buddhaBirthday: DateTime(2061, 5, 26),
+      chuseok: DateTime(2061, 9, 28),
+    ),
+    2062: _LunarYearDates(
+      seollal: DateTime(2062, 2, 9),
+      buddhaBirthday: DateTime(2062, 5, 16),
+      chuseok: DateTime(2062, 9, 17),
+    ),
+    2063: _LunarYearDates(
+      seollal: DateTime(2063, 1, 29),
+      buddhaBirthday: DateTime(2063, 5, 5),
+      chuseok: DateTime(2063, 10, 6),
+    ),
+    2064: _LunarYearDates(
+      seollal: DateTime(2064, 2, 17),
+      buddhaBirthday: DateTime(2064, 5, 23),
+      chuseok: DateTime(2064, 9, 25),
+    ),
+    2065: _LunarYearDates(
+      seollal: DateTime(2065, 2, 5),
+      buddhaBirthday: DateTime(2065, 5, 12),
+      chuseok: DateTime(2065, 9, 15),
+    ),
+    2066: _LunarYearDates(
+      seollal: DateTime(2066, 1, 26),
+      buddhaBirthday: DateTime(2066, 5, 1),
+      chuseok: DateTime(2066, 10, 3),
+    ),
+    2067: _LunarYearDates(
+      seollal: DateTime(2067, 2, 14),
+      buddhaBirthday: DateTime(2067, 5, 20),
+      chuseok: DateTime(2067, 9, 23),
+    ),
+    2068: _LunarYearDates(
+      seollal: DateTime(2068, 2, 3),
+      buddhaBirthday: DateTime(2068, 5, 9),
+      chuseok: DateTime(2068, 9, 11),
+    ),
+    2069: _LunarYearDates(
+      seollal: DateTime(2069, 1, 23),
+      buddhaBirthday: DateTime(2069, 4, 28),
+      chuseok: DateTime(2069, 9, 29),
+    ),
+    2070: _LunarYearDates(
+      seollal: DateTime(2070, 2, 11),
+      buddhaBirthday: DateTime(2070, 5, 17),
+      chuseok: DateTime(2070, 9, 19),
+    ),
+    2071: _LunarYearDates(
+      seollal: DateTime(2071, 1, 31),
+      buddhaBirthday: DateTime(2071, 5, 7),
+      chuseok: DateTime(2071, 9, 8),
+    ),
+    2072: _LunarYearDates(
+      seollal: DateTime(2072, 2, 19),
+      buddhaBirthday: DateTime(2072, 5, 25),
+      chuseok: DateTime(2072, 9, 26),
+    ),
+    2073: _LunarYearDates(
+      seollal: DateTime(2073, 2, 7),
+      buddhaBirthday: DateTime(2073, 5, 14),
+      chuseok: DateTime(2073, 9, 16),
+    ),
+    2074: _LunarYearDates(
+      seollal: DateTime(2074, 1, 27),
+      buddhaBirthday: DateTime(2074, 5, 3),
+      chuseok: DateTime(2074, 10, 5),
+    ),
+    2075: _LunarYearDates(
+      seollal: DateTime(2075, 2, 15),
+      buddhaBirthday: DateTime(2075, 5, 22),
+      chuseok: DateTime(2075, 9, 24),
+    ),
+    2076: _LunarYearDates(
+      seollal: DateTime(2076, 2, 5),
+      buddhaBirthday: DateTime(2076, 5, 10),
+      chuseok: DateTime(2076, 9, 12),
+    ),
+    2077: _LunarYearDates(
+      seollal: DateTime(2077, 1, 24),
+      buddhaBirthday: DateTime(2077, 4, 30),
+      chuseok: DateTime(2077, 10, 1),
     ),
   };
 

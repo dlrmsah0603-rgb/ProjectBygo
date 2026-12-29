@@ -340,8 +340,8 @@ class _TodoScreenState extends State<TodoScreen>
                                   context: ctx,
                                   initialDate:
                                       selectedDueDate ?? DateTime.now(),
-                                  firstDate: DateTime(2020),
-                                  lastDate: DateTime(2035),
+                                  firstDate: DateTime(1950),
+                                  lastDate: DateTime(2077),
                                 );
                                 if (picked != null) {
                                   setDialogState(() {
@@ -645,7 +645,7 @@ class _TodoScreenState extends State<TodoScreen>
                                     initialDate: repeatEndDate,
                                     firstDate:
                                         selectedDueDate ?? DateTime.now(),
-                                    lastDate: DateTime(2035),
+                                    lastDate: DateTime(2077),
                                   );
                                   if (picked != null) {
                                     setDialogState(

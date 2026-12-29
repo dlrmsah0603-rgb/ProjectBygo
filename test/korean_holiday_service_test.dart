@@ -101,5 +101,15 @@ void main() {
       expect(service.getHoliday(DateTime(2030, 2, 5))?.isSubstitute, isTrue);
       expect(service.getHoliday(DateTime(2030, 5, 6))?.isSubstitute, isTrue);
     });
+
+    test('supports lunar holidays across 1950–2077', () {
+      expect(service.getHoliday(DateTime(1950, 2, 17))?.name, '설날');
+      expect(service.getHoliday(DateTime(1988, 2, 18))?.name, '설날');
+      expect(service.getHoliday(DateTime(2000, 2, 5))?.name, '설날');
+      expect(service.getHoliday(DateTime(2036, 10, 4))?.name, '추석');
+      expect(service.getHoliday(DateTime(2050, 1, 23))?.name, '설날');
+      expect(service.getHoliday(DateTime(2077, 1, 24))?.name, '설날');
+      expect(service.getHoliday(DateTime(2077, 10, 1))?.name, '추석');
+    });
   });
 }
